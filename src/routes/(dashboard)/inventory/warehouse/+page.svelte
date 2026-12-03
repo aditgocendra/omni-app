@@ -3,14 +3,20 @@
 	import * as Button from "$lib/components/ui/button/index.js";
 	import { buttonVariants } from "$lib/components/ui/button/index.js";
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
+	import * as Select from "$lib/components/ui/select/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
 	import { Label } from "$lib/components/ui/label/index.js";
+	import { Textarea } from "$lib/components/ui/textarea/index.js";
+	import { Switch } from "$lib/components/ui/switch/index.js";
+	import { Badge } from "$lib/components/ui/badge/index.js";
 	import {
 		DataTable,
 		ConfirmDialog,
 		type DataTableColumn,
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
+	import { invalidate } from "$app/navigation";
+	import { getMasterState } from "$lib/state/master.svelte.js";
 	import type { WarehouseRecord } from "$lib/types/index.js";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
@@ -25,58 +31,70 @@
 	import CalendarIcon from "@lucide/svelte/icons/calendar";
 	import XIcon from "@lucide/svelte/icons/x";
 	import CheckIcon from "@lucide/svelte/icons/check";
+	import Loader2Icon from "@lucide/svelte/icons/loader-2";
+	import UserCheckIcon from "@lucide/svelte/icons/user-check";
+	import { onMount } from "svelte";
 
-	// Initial data matching requirements
-	let warehouses = $state<WarehouseRecord[]>([
-		{
-			id: "wh-1",
-			warehouse: "Gudang A - Jakarta Pusat",
-			products: 12,
-			manager: "Yono",
-			createdAt: "18/02/2026",
-			location: "Kav. 12, Kawasan Industri Pulogadung, Jakarta",
-		},
-		{
-			id: "wh-2",
-			warehouse: "Gudang B - Surabaya Timur",
-			products: 84,
-			manager: "Budi Santoso",
-			createdAt: "10/01/2026",
-			location: "Jl. Rungkut Industri Raya No. 45, Surabaya",
-		},
-		{
-			id: "wh-3",
-			warehouse: "Gudang C - Bandung Barat",
-			products: 56,
-			manager: "Dewi Sartika",
-			createdAt: "05/03/2026",
-			location: "Jl. Soekarno Hatta No. 88, Bandung",
-		},
-		{
-			id: "wh-4",
-			warehouse: "Gudang D - Semarang Hub",
-			products: 38,
-			manager: "Ahmad Fauzi",
-			createdAt: "22/01/2026",
-			location: "Kawasan Industri Wijayakusuma, Semarang",
-		},
-		{
-			id: "wh-5",
-			warehouse: "Gudang E - Medan Deli",
-			products: 95,
-			manager: "Hendra Gunawan",
-			createdAt: "14/02/2026",
-			location: "Jl. Kolonel Yos Sudarso KM 9.5, Medan",
-		},
-		{
-			id: "wh-6",
-			warehouse: "Gudang F - Makassar Mariso",
-			products: 29,
-			manager: "Nurhaliza Putri",
-			createdAt: "28/02/2026",
-			location: "Jl. Nusantara No. 120, Pelabuhan Makassar",
-		},
-	]);
+	interface WarehouseAdminUser {
+		id: string;
+		username: string;
+		fullName: string | null;
+		email: string;
+		role?: {
+			id: string;
+			key: string;
+			name: string;
+		};
+	}
+
+	const master = getMasterState();
+	let warehouseAdminUsers = $state<WarehouseAdminUser[]>([]);
+	let isLoadingAdmins = $state(false);
+	const isLoadingWarehouses = false;
+	let isSubmitting = $state(false);
+
+	// Derived from global MasterState (no redundant per-page fetch)
+	const warehouses = $derived.by<WarehouseRecord[]>(() =>
+		master.warehouses.map((w) => ({
+			id: w.id,
+			code: w.code,
+			name: w.name,
+			warehouse: `${w.name} (${w.code})`,
+			products: w._count?.inventories ?? 0,
+			manager: w.user
+				? w.user.fullName || w.user.username
+				: t("warehouse.manage.managerUnassigned"),
+			userId: w.userId ?? null,
+			user: w.user ?? null,
+			createdAt: w.createdAt
+				? new Date(w.createdAt).toLocaleDateString("en-US")
+				: "-",
+			location: w.address || "National Logistics Hub",
+			address: w.address || "",
+			isActive: w.isActive ?? true,
+		})),
+	);
+
+	// Load users filtered by role key 'warehouse_admin'
+	async function loadWarehouseAdmins() {
+		isLoadingAdmins = true;
+		try {
+			const res = await fetch("/api/v1/users?role=warehouse_admin&limit=100");
+			if (res.ok) {
+				const json = await res.json();
+				const items = json?.data?.items || json?.data || [];
+				warehouseAdminUsers = Array.isArray(items) ? items : [];
+			}
+		} catch (e) {
+			console.error("Failed to load warehouse admins:", e);
+		} finally {
+			isLoadingAdmins = false;
+		}
+	}
+
+	onMount(() => {
+		loadWarehouseAdmins();
+	});
 
 	// Search, Sort & Pagination state
 	let searchQuery = $state("");
@@ -85,7 +103,6 @@
 	let pageSize = $state(5);
 
 	$effect(() => {
-		// Reset to first page when search changes
 		searchQuery;
 		currentPage = 1;
 		selectedIds = [];
@@ -116,34 +133,41 @@
 		},
 	]);
 
-	// Dialog & Toast States
-	let isCreateModalOpen = $state(false);
+	// Reusable Modal States (Single dialog for both Create & Edit)
+	let isFormModalOpen = $state(false);
+	let modalMode = $state<"create" | "edit">("create");
+
 	let isDetailModalOpen = $state(false);
-	let isEditModalOpen = $state(false);
 	let isDeleteModalOpen = $state(false);
 	let warehouseToDelete = $state<WarehouseRecord | null>(null);
 	let selectedIds = $state<(string | number)[]>([]);
 	let selectedWarehouse = $state<WarehouseRecord | null>(null);
 	let toastMessage = $state<string | null>(null);
 
-	// Form inputs for create/edit
-	let formWarehouse = $state("");
-	let formManager = $state("");
-	let formProducts = $state(0);
+	// Schema-matching input states:
+	// code: CHAR(5) - disabled on edit
+	// name: VarChar(255)
+	// userId: UUID? (warehouse_admin)
+	// address: Text?
+	// isActive: Boolean (default true)
+	let formCode = $state("");
+	let formName = $state("");
+	let formUserId = $state<string>("unassigned");
+	let formAddress = $state("");
+	let formIsActive = $state(true);
 
 	function showToast(msg: string) {
 		toastMessage = msg;
 		setTimeout(() => {
 			if (toastMessage === msg) toastMessage = null;
-		}, 3000);
+		}, 3500);
 	}
 
 	function parseDate(dateStr: string): number {
-		// Expects DD/MM/YYYY
 		const parts = dateStr.split("/");
 		if (parts.length === 3) {
-			const day = parseInt(parts[0], 10);
-			const month = parseInt(parts[1], 10) - 1;
+			const month = parseInt(parts[0], 10) - 1;
+			const day = parseInt(parts[1], 10);
 			const year = parseInt(parts[2], 10);
 			return new Date(year, month, day).getTime();
 		}
@@ -167,7 +191,8 @@
 			if (!q) return true;
 			const matchWarehouse = item.warehouse.toLowerCase().includes(q);
 			const matchManager = item.manager.toLowerCase().includes(q);
-			return matchWarehouse || matchManager;
+			const matchCode = (item.code || "").toLowerCase().includes(q);
+			return matchWarehouse || matchManager || matchCode;
 		});
 
 		if (sortDirection !== "none") {
@@ -181,38 +206,105 @@
 		return result;
 	});
 
-	// Actions
+	// Reusable Modal Actions (English First)
 	function openCreate() {
-		formWarehouse = "";
-		formManager = "";
-		formProducts = 0;
-		isCreateModalOpen = true;
+		modalMode = "create";
+		selectedWarehouse = null;
+		formCode = "";
+		formName = "";
+		formUserId = "unassigned";
+		formAddress = "";
+		formIsActive = true;
+		isFormModalOpen = true;
 	}
 
-	function handleCreateSubmit() {
-		if (!formWarehouse.trim() || !formManager.trim()) {
-			alert("Please fill in warehouse name and manager name.");
+	function handleEdit(item: WarehouseRecord) {
+		modalMode = "edit";
+		selectedWarehouse = item;
+		// Code is disabled on edit
+		formCode = item.code || (item.warehouse.match(/\(([A-Z0-9]{5})\)/)?.[1] ?? item.warehouse.slice(0, 5).toUpperCase());
+		formName = item.name || item.warehouse.replace(/\s*\([A-Z0-9]{5}\)\s*/, "");
+		formUserId = item.userId || "unassigned";
+		formAddress = item.address || item.location || "";
+		formIsActive = item.isActive !== undefined ? item.isActive : true;
+		isFormModalOpen = true;
+	}
+
+	async function handleFormSubmit() {
+		if (!formName.trim()) {
+			showToast(t("warehouse.manage.toastNameRequired"));
 			return;
 		}
 
-		const today = new Date();
-		const day = String(today.getDate()).padStart(2, "0");
-		const month = String(today.getMonth() + 1).padStart(2, "0");
-		const year = today.getFullYear();
-		const dateStr = `${day}/${month}/${year}`;
+		const assignedUserId = formUserId && formUserId !== "unassigned" ? formUserId : null;
 
-		const newEntry: WarehouseRecord = {
-			id: "wh-" + Date.now(),
-			warehouse: formWarehouse.trim(),
-			products: Number(formProducts) || 0,
-			manager: formManager.trim(),
-			createdAt: dateStr,
-			location: "Kawasan Logistik Nasional",
-		};
+		if (modalMode === "create") {
+			const cleanedCode = formCode.trim().toUpperCase();
+			if (cleanedCode.length !== 5) {
+				showToast(t("warehouse.manage.toastCodeLength"));
+				return;
+			}
 
-		warehouses = [newEntry, ...warehouses];
-		isCreateModalOpen = false;
-		showToast(`${newEntry.warehouse} successfully created!`);
+			isSubmitting = true;
+			try {
+				const res = await fetch("/api/v1/inventory/warehouses", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						code: cleanedCode,
+						name: formName.trim(),
+						userId: assignedUserId,
+						address: formAddress.trim() || null,
+						isActive: formIsActive,
+					}),
+				});
+
+				const json = await res.json();
+				if (!res.ok) {
+					throw new Error(json.message || t("warehouse.manage.toastCreateError"));
+				}
+
+				showToast(t("warehouse.manage.toastCreated", { name: formName.trim(), code: cleanedCode }));
+				isFormModalOpen = false;
+				await invalidate("app:master-data");
+			} catch (e: any) {
+				console.error("Create warehouse failed:", e);
+				showToast(e.message || t("warehouse.manage.toastCreateError"));
+			} finally {
+				isSubmitting = false;
+			}
+		} else {
+			// Edit Mode: Code is disabled and preserved
+			if (!selectedWarehouse?.id) return;
+
+			isSubmitting = true;
+			try {
+				const res = await fetch(`/api/v1/inventory/warehouses/${selectedWarehouse.id}`, {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						name: formName.trim(),
+						userId: assignedUserId,
+						address: formAddress.trim() || null,
+						isActive: formIsActive,
+					}),
+				});
+
+				const json = await res.json();
+				if (!res.ok) {
+					throw new Error(json.message || t("warehouse.manage.toastUpdateError"));
+				}
+
+				showToast(t("warehouse.manage.toastUpdated", { name: formName.trim() }));
+				isFormModalOpen = false;
+				await invalidate("app:master-data");
+			} catch (e: any) {
+				console.error("Update warehouse failed:", e);
+				showToast(e.message || t("warehouse.manage.toastUpdateError"));
+			} finally {
+				isSubmitting = false;
+			}
+		}
 	}
 
 	function handleDetail(item: WarehouseRecord) {
@@ -221,36 +313,11 @@
 	}
 
 	function handleCopy(item: WarehouseRecord) {
-		const copyText = `Warehouse: ${item.warehouse} | Manager: ${item.manager} | Products: ${item.products} | CreatedAt: ${item.createdAt}`;
+		const copyText = `Warehouse: ${item.warehouse} | Code: ${item.code || "-"} | Manager: ${item.manager} | Products: ${item.products} | CreatedAt: ${item.createdAt}`;
 		if (navigator?.clipboard) {
 			navigator.clipboard.writeText(copyText);
 		}
 		showToast(`Copied data for ${item.warehouse} to clipboard!`);
-	}
-
-	function handleEdit(item: WarehouseRecord) {
-		selectedWarehouse = item;
-		formWarehouse = item.warehouse;
-		formManager = item.manager;
-		formProducts = item.products;
-		isEditModalOpen = true;
-	}
-
-	function handleEditSubmit() {
-		if (!selectedWarehouse) return;
-		warehouses = warehouses.map((w) => {
-			if (w.id === selectedWarehouse?.id) {
-				return {
-					...w,
-					warehouse: formWarehouse.trim(),
-					manager: formManager.trim(),
-					products: Number(formProducts) || 0,
-				};
-			}
-			return w;
-		});
-		isEditModalOpen = false;
-		showToast(`Updated ${formWarehouse.trim()} successfully!`);
 	}
 
 	function handleDelete(item: WarehouseRecord) {
@@ -265,18 +332,39 @@
 		isDeleteModalOpen = true;
 	}
 
-	function handleConfirmDelete() {
+	async function handleConfirmDelete() {
 		if (warehouseToDelete) {
-			const name = warehouseToDelete.warehouse;
-			const id = warehouseToDelete.id;
-			warehouses = warehouses.filter((w) => w.id !== id);
-			selectedIds = selectedIds.filter((selectedId) => selectedId !== id);
-			showToast(`${name} deleted.`);
+			const targetName = warehouseToDelete.name || warehouseToDelete.warehouse;
+			try {
+				const res = await fetch(`/api/v1/inventory/warehouses/${warehouseToDelete.id}`, {
+					method: "DELETE",
+				});
+				const json = await res.json();
+				if (!res.ok) {
+					throw new Error(json.message || t("warehouse.manage.toastDeleteError"));
+				}
+				showToast(t("warehouse.manage.toastDeleted", { name: targetName }));
+				await invalidate("app:master-data");
+			} catch (e: any) {
+				console.error("Delete warehouse failed:", e);
+				showToast(e.message || t("warehouse.manage.toastDeleteError"));
+			}
+			selectedIds = selectedIds.filter((id) => id !== warehouseToDelete?.id);
 		} else {
 			const count = selectedIds.length;
-			warehouses = warehouses.filter((w) => !selectedIds.includes(w.id));
+			try {
+				await Promise.all(
+					selectedIds.map((id) =>
+						fetch(`/api/v1/inventory/warehouses/${id}`, { method: "DELETE" })
+					)
+				);
+				showToast(t("warehouse.manage.toastBulkDeleted", { count }));
+				await invalidate("app:master-data");
+			} catch (e: any) {
+				console.error("Bulk delete warehouses failed:", e);
+				showToast(t("warehouse.manage.toastDeleteError"));
+			}
 			selectedIds = [];
-			showToast(`${count} gudang berhasil dihapus.`);
 		}
 		warehouseToDelete = null;
 		isDeleteModalOpen = false;
@@ -298,7 +386,7 @@
 		</div>
 	{/if}
 
-	<!-- Module Header: Title, Subtitle, and Create Button (justify-between, items-center) -->
+	<!-- Module Header: Title, Subtitle, and Create Button -->
 	<div
 		class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-border/60 pb-5"
 	>
@@ -325,7 +413,7 @@
 		</div>
 	</div>
 
-	<!-- Search Column (based on Warehouse, Manager) - Full Size -->
+	<!-- Search Column (based on Warehouse, Manager, Code) - Full Size -->
 	<div class="w-full">
 		<div class="relative w-full">
 			<SearchIcon
@@ -375,17 +463,28 @@
 			column: DataTableColumn<WarehouseRecord>;
 		})}
 			{#if column.id === "warehouse"}
-				<div>
-					<span
-						class="font-medium text-xs sm:text-sm text-foreground block"
-					>
-						{item.warehouse}
-					</span>
-					{#if item.location}
+				<div class="space-y-1">
+					<div class="flex items-center gap-2">
+						<span class="font-medium text-xs sm:text-sm text-foreground">
+							{item.name || item.warehouse}
+						</span>
+						{#if item.code}
+							<Badge variant="outline" class="font-mono text-[10px] px-1.5 py-0 border-border bg-muted/40">
+								{item.code}
+							</Badge>
+						{/if}
+						<Badge
+							variant={item.isActive !== false ? "default" : "secondary"}
+							class="text-[10px] px-1.5 py-0 {item.isActive !== false ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20' : 'bg-muted text-muted-foreground'}"
+						>
+							{item.isActive !== false ? t("warehouse.manage.statusActive") : t("warehouse.manage.statusInactive")}
+						</Badge>
+					</div>
+					{#if item.address || item.location}
 						<span
 							class="text-[11px] text-muted-foreground block truncate max-w-xs"
 						>
-							{item.location}
+							{item.address || item.location}
 						</span>
 					{/if}
 				</div>
@@ -397,7 +496,12 @@
 					{item.products}
 				</span>
 			{:else if column.id === "manager"}
-				<span class="font-medium">{item.manager}</span>
+				<div class="flex flex-col">
+					<span class="font-medium text-xs text-foreground">{item.manager}</span>
+					{#if item.user?.email}
+						<span class="text-[10px] text-muted-foreground">{item.user.email}</span>
+					{/if}
+				</div>
 			{:else if column.id === "createdAt"}
 				<span
 					class="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground"
@@ -468,97 +572,214 @@
 		{/snippet}
 
 		{#snippet emptySnippet()}
-			<div class="flex flex-col items-center justify-center gap-2">
-				<WarehouseIcon class="size-8 text-muted-foreground/40" />
-				<p>{t("warehouse.manage.emptyState")}</p>
-				{#if searchQuery}
-					<Button.Root
-						variant="ghost"
-						size="sm"
-						onclick={() => (searchQuery = "")}
-						class="text-xs text-primary"
-					>
-						Clear search query
-					</Button.Root>
+			<div class="flex flex-col items-center justify-center gap-2 py-8">
+				{#if isLoadingWarehouses}
+					<Loader2Icon class="size-8 animate-spin text-primary" />
+					<p class="text-sm text-muted-foreground">{t("warehouse.manage.loadingUsers") || "Loading warehouses..."}</p>
+				{:else}
+					<WarehouseIcon class="size-8 text-muted-foreground/40" />
+					<p class="text-sm text-muted-foreground">{t("warehouse.manage.emptyState")}</p>
+					{#if searchQuery}
+						<Button.Root
+							variant="ghost"
+							size="sm"
+							onclick={() => (searchQuery = "")}
+							class="text-xs text-primary"
+						>
+							Clear search query
+						</Button.Root>
+					{/if}
 				{/if}
 			</div>
 		{/snippet}
 	</DataTable>
 </div>
 
-<!-- Modal: Create Warehouse -->
-<Dialog.Root bind:open={isCreateModalOpen}>
+<!-- ========================================================================= -->
+<!-- Unified Reusable Dialog: Create & Edit Warehouse Facility (English First) -->
+<!-- ========================================================================= -->
+<Dialog.Root bind:open={isFormModalOpen}>
 	<Dialog.Content
-		class="w-full max-w-md rounded-xl border border-border/80 bg-card p-6 shadow-xl"
+		class="w-full max-w-lg rounded-xl border border-border/80 bg-card p-6 shadow-xl"
 	>
 		<Dialog.Header class="pb-4 border-b border-border/60 text-left">
-			<Dialog.Title
-				class="font-heading text-lg font-bold text-foreground"
-			>
-				{t("warehouse.manage.createBtn")}
-			</Dialog.Title>
-			<Dialog.Description class="sr-only">
-				Form tambah data fasilitas gudang baru
+			<div class="flex items-center gap-2">
+				<WarehouseIcon class="size-5 text-primary" />
+				<Dialog.Title
+					class="font-heading text-lg font-bold text-foreground"
+				>
+					{modalMode === "create"
+						? t("warehouse.manage.createBtn")
+						: t("warehouse.manage.editTitle")}
+				</Dialog.Title>
+			</div>
+			<Dialog.Description class="text-xs text-muted-foreground mt-1">
+				{modalMode === "create"
+					? t("warehouse.manage.createDesc")
+					: t("warehouse.manage.editDesc")}
 			</Dialog.Description>
 		</Dialog.Header>
 
 		<form
 			onsubmit={(e) => {
 				e.preventDefault();
-				handleCreateSubmit();
+				handleFormSubmit();
 			}}
 			class="space-y-4 pt-4"
 		>
+			<!-- Field 1: Code (CHAR(5) - Disabled on Edit Mode) -->
+			<div class="space-y-1.5">
+				<div class="flex items-center justify-between">
+					<Label
+						for="warehouse-form-code"
+						class="text-xs font-semibold text-foreground"
+					>
+						{t("warehouse.manage.codeLabel")} <span class="text-destructive">*</span>
+					</Label>
+					{#if modalMode === "edit"}
+						<Badge variant="secondary" class="text-[10px] uppercase font-mono px-1.5 py-0">
+							{t("warehouse.manage.codeLockedBadge")}
+						</Badge>
+					{/if}
+				</div>
+				<Input
+					id="warehouse-form-code"
+					type="text"
+					maxlength={5}
+					bind:value={formCode}
+					disabled={modalMode === "edit"}
+					oninput={(e) => {
+						if (modalMode === "create") {
+							formCode = e.currentTarget.value.toUpperCase();
+						}
+					}}
+					placeholder="e.g. WHJKT"
+					class="h-9 w-full rounded-lg border-border/80 bg-background px-3 text-xs font-mono uppercase {modalMode === 'edit' ? 'bg-muted/70 cursor-not-allowed opacity-80' : ''}"
+					required
+				/>
+				{#if modalMode === "edit"}
+					<p class="text-[11px] text-muted-foreground">
+						{t("warehouse.manage.codeHelpEdit")}
+					</p>
+				{:else}
+					<p class="text-[11px] text-muted-foreground">
+						{t("warehouse.manage.codeHelpCreate")}
+					</p>
+				{/if}
+			</div>
+
+			<!-- Field 2: Name (VarChar(255)) -->
 			<div class="space-y-1.5">
 				<Label
-					for="create-warehouse-name"
+					for="warehouse-form-name"
 					class="text-xs font-semibold text-foreground"
 				>
-					{t("warehouse.manage.colWarehouse")} Name
+					{t("warehouse.manage.nameLabel")} <span class="text-destructive">*</span>
 				</Label>
 				<Input
-					id="create-warehouse-name"
+					id="warehouse-form-name"
 					type="text"
-					bind:value={formWarehouse}
-					placeholder="e.g. Gudang G - Bali Denpasar"
+					bind:value={formName}
+					placeholder={t("warehouse.manage.namePlaceholder")}
 					class="h-9 w-full rounded-lg border-border/80 bg-background px-3 text-xs"
 					required
 				/>
 			</div>
 
+			<!-- Field 3: User Manager (Select from warehouse_admin users) -->
+			<div class="space-y-1.5">
+				<div class="flex items-center justify-between">
+					<Label
+						for="warehouse-form-user"
+						class="text-xs font-semibold text-foreground flex items-center gap-1.5"
+					>
+						<UserCheckIcon class="size-3.5 text-primary" />
+						{t("warehouse.manage.managerLabel")}
+					</Label>
+					{#if isLoadingAdmins}
+						<span class="flex items-center gap-1 text-[11px] text-muted-foreground">
+							<Loader2Icon class="size-3 animate-spin" />
+							{t("warehouse.manage.loadingUsers")}
+						</span>
+					{/if}
+				</div>
+
+				<Select.Root
+					type="single"
+					bind:value={formUserId}
+				>
+					<Select.Trigger
+						id="warehouse-form-user"
+						class="h-9 w-full rounded-lg border-border/80 bg-background px-3 text-xs text-foreground cursor-pointer shadow-xs truncate"
+					>
+						<Select.Value placeholder={t("warehouse.manage.managerPlaceholder")} />
+					</Select.Trigger>
+					<Select.Content class="max-h-56">
+						<Select.Item value="unassigned" label={t("warehouse.manage.managerUnassigned")}>
+							<span class="text-muted-foreground italic">{t("warehouse.manage.managerUnassigned")}</span>
+						</Select.Item>
+						{#each warehouseAdminUsers as admin (admin.id)}
+							<Select.Item
+								value={admin.id}
+								label={`${admin.fullName || admin.username} (${admin.email})`}
+							>
+								<div class="flex flex-col text-left py-0.5">
+									<span class="font-medium text-xs text-foreground">
+										{admin.fullName || admin.username}
+									</span>
+									<span class="text-[11px] text-muted-foreground">
+										{admin.email}
+									</span>
+								</div>
+							</Select.Item>
+						{/each}
+					</Select.Content>
+				</Select.Root>
+				<p class="text-[11px] text-muted-foreground">
+					{t("warehouse.manage.managerHelp")}
+				</p>
+			</div>
+
+			<!-- Field 4: Address (Text?) -->
 			<div class="space-y-1.5">
 				<Label
-					for="create-warehouse-manager"
+					for="warehouse-form-address"
 					class="text-xs font-semibold text-foreground"
 				>
-					{t("warehouse.manage.colManager")}
+					{t("warehouse.manage.addressLabel")}
 				</Label>
-				<Input
-					id="create-warehouse-manager"
-					type="text"
-					bind:value={formManager}
-					placeholder="e.g. Yono Santoso"
-					class="h-9 w-full rounded-lg border-border/80 bg-background px-3 text-xs"
-					required
+				<Textarea
+					id="warehouse-form-address"
+					bind:value={formAddress}
+					placeholder={t("warehouse.manage.addressPlaceholder")}
+					rows={3}
+					class="w-full rounded-lg border-border/80 bg-background p-2.5 text-xs text-foreground placeholder:text-muted-foreground/70"
 				/>
 			</div>
 
-			<div class="space-y-1.5">
-				<Label
-					for="create-warehouse-products"
-					class="text-xs font-semibold text-foreground"
-				>
-					{t("warehouse.manage.colProducts")} Count
-				</Label>
-				<Input
-					id="create-warehouse-products"
-					type="number"
-					min="0"
-					bind:value={formProducts}
-					class="h-9 w-full rounded-lg border-border/80 bg-background px-3 text-xs"
+			<!-- Field 5: isActive (Boolean - Switch) -->
+			<div class="flex items-center justify-between rounded-lg border border-border/70 bg-muted/20 p-3">
+				<div class="space-y-0.5">
+					<Label
+						for="warehouse-form-status"
+						class="text-xs font-semibold text-foreground cursor-pointer"
+					>
+						{t("warehouse.manage.statusLabel")}
+					</Label>
+					<p class="text-[11px] text-muted-foreground">
+						{formIsActive
+							? t("warehouse.manage.statusActiveDesc")
+							: t("warehouse.manage.statusInactiveDesc")}
+					</p>
+				</div>
+				<Switch
+					id="warehouse-form-status"
+					checked={formIsActive}
+					onCheckedChange={(val) => (formIsActive = val)}
 				/>
 			</div>
 
+			<!-- Modal Footer: Submit and Cancel -->
 			<Dialog.Footer
 				class="flex items-center justify-end gap-2 pt-4 border-t border-border/60"
 			>
@@ -566,24 +787,35 @@
 					type="button"
 					variant="outline"
 					size="sm"
-					onclick={() => (isCreateModalOpen = false)}
+					onclick={() => (isFormModalOpen = false)}
 					class="text-xs cursor-pointer bg-white dark:bg-card hover:bg-slate-50 border border-border shadow-xs"
+					disabled={isSubmitting}
 				>
 					{t("common.cancel")}
 				</Button.Root>
 				<Button.Root
 					type="submit"
 					size="sm"
-					class="text-xs font-semibold bg-primary text-white hover:bg-primary/90 cursor-pointer"
+					class="text-xs font-semibold bg-primary text-white hover:bg-primary/90 cursor-pointer gap-1.5"
+					disabled={isSubmitting}
 				>
-					Save Warehouse
+					{#if isSubmitting}
+						<Loader2Icon class="size-3.5 animate-spin" />
+						<span>{t("warehouse.manage.saving")}</span>
+					{:else if modalMode === "create"}
+						<span>{t("warehouse.manage.saveBtn")}</span>
+					{:else}
+						<span>{t("warehouse.manage.updateBtn")}</span>
+					{/if}
 				</Button.Root>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>
 </Dialog.Root>
 
-<!-- Modal: Detail Warehouse -->
+<!-- ========================================================================= -->
+<!-- Modal: Detail Warehouse                                                   -->
+<!-- ========================================================================= -->
 <Dialog.Root bind:open={isDetailModalOpen}>
 	<Dialog.Content
 		class="w-full max-w-md rounded-xl border border-border/80 bg-card p-6 shadow-xl"
@@ -591,15 +823,15 @@
 		{#if selectedWarehouse}
 			<Dialog.Header class="pb-4 border-b border-border/60 text-left">
 				<div class="flex items-center gap-2">
-					<WarehouseIcon class="size-4.5 text-primary" />
+					<WarehouseIcon class="size-5 text-primary" />
 					<Dialog.Title
 						class="font-heading text-lg font-bold text-foreground"
 					>
-						Warehouse Detail
+						{t("warehouse.manage.detailTitle")}
 					</Dialog.Title>
 				</div>
-				<Dialog.Description class="sr-only">
-					Informasi detail fasilitas gudang
+				<Dialog.Description class="text-xs text-muted-foreground mt-0.5">
+					{t("warehouse.manage.detailDesc")}
 				</Dialog.Description>
 			</Dialog.Header>
 
@@ -607,25 +839,50 @@
 				<div
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
-					<span class="text-muted-foreground">Warehouse Name:</span>
+					<span class="text-muted-foreground">{t("warehouse.manage.detailCode")}</span>
+					<Badge variant="outline" class="font-mono text-xs px-2 py-0.5">
+						{selectedWarehouse.code || selectedWarehouse.warehouse.match(/\(([A-Z0-9]{5})\)/)?.[1] || "-"}
+					</Badge>
+				</div>
+				<div
+					class="flex justify-between items-center py-2 border-b border-border/40"
+				>
+					<span class="text-muted-foreground">{t("warehouse.manage.detailName")}</span>
 					<span class="font-semibold text-foreground"
-						>{selectedWarehouse.warehouse}</span
+						>{selectedWarehouse.name || selectedWarehouse.warehouse}</span
 					>
 				</div>
 				<div
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
-					<span class="text-muted-foreground">Manager In-Charge:</span
+					<span class="text-muted-foreground">{t("warehouse.manage.detailStatus")}</span>
+					<Badge
+						variant={selectedWarehouse.isActive !== false ? "default" : "secondary"}
+						class="text-[11px] {selectedWarehouse.isActive !== false ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20' : 'bg-muted text-muted-foreground'}"
 					>
-					<span class="font-semibold text-foreground"
-						>{selectedWarehouse.manager}</span
-					>
+						{selectedWarehouse.isActive !== false ? t("warehouse.manage.statusActive") : t("warehouse.manage.statusInactive")}
+					</Badge>
+				</div>
+				<div
+					class="flex justify-between items-center py-2 border-b border-border/40"
+				>
+					<span class="text-muted-foreground">{t("warehouse.manage.detailManager")}</span>
+					<div class="text-right">
+						<span class="font-semibold text-foreground block"
+							>{selectedWarehouse.manager}</span
+						>
+						{#if selectedWarehouse.user?.email}
+							<span class="text-[11px] text-muted-foreground block"
+								>{selectedWarehouse.user.email}</span
+							>
+						{/if}
+					</div>
 				</div>
 				<div
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
 					<span class="text-muted-foreground"
-						>Total Stored Products:</span
+						>{t("warehouse.manage.detailInventory")}</span
 					>
 					<span class="font-semibold text-foreground"
 						>{selectedWarehouse.products} SKUs</span
@@ -634,20 +891,19 @@
 				<div
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
-					<span class="text-muted-foreground">Registered Date:</span>
+					<span class="text-muted-foreground">{t("warehouse.manage.detailCreatedAt")}</span>
 					<span class="font-mono text-foreground"
 						>{selectedWarehouse.createdAt}</span
 					>
 				</div>
-				{#if selectedWarehouse.location}
+				{#if selectedWarehouse.address || selectedWarehouse.location}
 					<div
 						class="flex justify-between items-start py-2 border-b border-border/40"
 					>
-						<span class="text-muted-foreground">Address / Hub:</span
-						>
+						<span class="text-muted-foreground">{t("warehouse.manage.detailAddress")}</span>
 						<span
 							class="font-medium text-foreground text-right max-w-50"
-							>{selectedWarehouse.location}</span
+							>{selectedWarehouse.address || selectedWarehouse.location}</span
 						>
 					</div>
 				{/if}
@@ -661,111 +917,16 @@
 					onclick={() => (isDetailModalOpen = false)}
 					class="text-xs cursor-pointer bg-white dark:bg-card hover:bg-slate-50 border border-border shadow-xs"
 				>
-					Close
+					{t("warehouse.manage.close")}
 				</Button.Root>
 			</Dialog.Footer>
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>
 
-<!-- Modal: Edit Warehouse -->
-<Dialog.Root bind:open={isEditModalOpen}>
-	<Dialog.Content
-		class="w-full max-w-md rounded-xl border border-border/80 bg-card p-6 shadow-xl"
-	>
-		{#if selectedWarehouse}
-			<Dialog.Header class="pb-4 border-b border-border/60 text-left">
-				<Dialog.Title
-					class="font-heading text-lg font-bold text-foreground"
-				>
-					Edit Warehouse
-				</Dialog.Title>
-				<Dialog.Description class="sr-only">
-					Perbarui informasi fasilitas gudang
-				</Dialog.Description>
-			</Dialog.Header>
-
-			<form
-				onsubmit={(e) => {
-					e.preventDefault();
-					handleEditSubmit();
-				}}
-				class="space-y-4 pt-4"
-			>
-				<div class="space-y-1.5">
-					<Label
-						for="edit-warehouse-name"
-						class="text-xs font-semibold text-foreground"
-					>
-						Warehouse Name
-					</Label>
-					<Input
-						id="edit-warehouse-name"
-						type="text"
-						bind:value={formWarehouse}
-						class="h-9 w-full rounded-lg border-border/80 bg-background px-3 text-xs"
-						required
-					/>
-				</div>
-
-				<div class="space-y-1.5">
-					<Label
-						for="edit-warehouse-manager"
-						class="text-xs font-semibold text-foreground"
-					>
-						Manager
-					</Label>
-					<Input
-						id="edit-warehouse-manager"
-						type="text"
-						bind:value={formManager}
-						class="h-9 w-full rounded-lg border-border/80 bg-background px-3 text-xs"
-						required
-					/>
-				</div>
-
-				<div class="space-y-1.5">
-					<Label
-						for="edit-warehouse-products"
-						class="text-xs font-semibold text-foreground"
-					>
-						Products Count
-					</Label>
-					<Input
-						id="edit-warehouse-products"
-						type="number"
-						min="0"
-						bind:value={formProducts}
-						class="h-9 w-full rounded-lg border-border/80 bg-background px-3 text-xs"
-					/>
-				</div>
-
-				<Dialog.Footer
-					class="flex items-center justify-end gap-2 pt-4 border-t border-border/60"
-				>
-					<Button.Root
-						type="button"
-						variant="outline"
-						size="sm"
-						onclick={() => (isEditModalOpen = false)}
-						class="text-xs cursor-pointer bg-white dark:bg-card hover:bg-slate-50 border border-border shadow-xs"
-					>
-						Cancel
-					</Button.Root>
-					<Button.Root
-						type="submit"
-						size="sm"
-						class="text-xs font-semibold bg-primary text-white hover:bg-primary/90 cursor-pointer"
-					>
-						Update Changes
-					</Button.Root>
-				</Dialog.Footer>
-			</form>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
-
-<!-- Modal: Delete Confirmation (Single & Bulk) -->
+<!-- ========================================================================= -->
+<!-- Modal: Delete Confirmation (Single & Bulk)                                -->
+<!-- ========================================================================= -->
 <ConfirmDialog
 	bind:open={isDeleteModalOpen}
 	title={warehouseToDelete
@@ -783,7 +944,7 @@
 		<p>
 			{t("warehouse.manage.deleteConfirmSingleQuestion")}
 			<strong class="text-red-600 dark:text-red-400 font-bold"
-				>{warehouseToDelete.warehouse}</strong
+				>{warehouseToDelete.name || warehouseToDelete.warehouse}</strong
 			>?
 		</p>
 		<p class="text-xs text-muted-foreground">

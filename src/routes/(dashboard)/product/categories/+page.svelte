@@ -8,10 +8,14 @@
 	import {
 		DataTable,
 		ConfirmDialog,
+		CategorySelectDialog,
 		type DataTableColumn,
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
+	import { invalidate } from "$app/navigation";
+	import { getMasterState } from "$lib/state/master.svelte.js";
 	import type { ProductCategoryRecord } from "$lib/types/index.js";
+	import type { CategoryNode } from "$lib/data/nested-categories.js";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -23,149 +27,76 @@
 	import CalendarIcon from "@lucide/svelte/icons/calendar";
 	import XIcon from "@lucide/svelte/icons/x";
 	import CheckIcon from "@lucide/svelte/icons/check";
+	import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
 	import TagsIcon from "@lucide/svelte/icons/tags";
 	import PackageIcon from "@lucide/svelte/icons/package";
+	import Loader2Icon from "@lucide/svelte/icons/loader-2";
+	import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
+	import { onMount } from "svelte";
 
-	// Initial dataset matching specifications
-	let categories = $state<ProductCategoryRecord[]>([
-		{
-			id: "cat-1",
-			code: "ELC",
-			category: "Gadget & Elektronik",
-			products: 17,
-			createdAt: "18/02/2026",
-			description: "Peralatan elektronik, smartphone, tablet, dan wearable smart tech.",
-		},
-		{
-			id: "cat-2",
-			code: "AUD",
-			category: "Audio & Wearables",
-			products: 24,
-			createdAt: "20/02/2026",
-			description: "Headset, earphone TWS, speaker bluetooth, dan audio amplifier.",
-		},
-		{
-			id: "cat-3",
-			code: "FAS",
-			category: "Fashion & Footwear",
-			products: 42,
-			createdAt: "15/01/2026",
-			description: "Pakaian kasual, sneakers pria & wanita, tas, dan aksesoris fashion.",
-		},
-		{
-			id: "cat-4",
-			code: "KMP",
-			category: "Komputer & Aksesoris",
-			products: 38,
-			createdAt: "10/03/2026",
-			description: "Komponen PC, laptop gaming, mouse, mechanical keyboard, dan monitor.",
-		},
-		{
-			id: "cat-5",
-			code: "HOM",
-			category: "Home Appliances",
-			products: 19,
-			createdAt: "22/01/2026",
-			description: "Penyedot debu robot, air purifier, blender, dan peralatan rumah pintar.",
-		},
-		{
-			id: "cat-6",
-			code: "BEA",
-			category: "Kecantikan & Perawatan",
-			products: 31,
-			createdAt: "14/02/2026",
-			description: "Skincare harian, kosmetik wajah, body lotion, dan parfum pria/wanita.",
-		},
-		{
-			id: "cat-7",
-			code: "SPO",
-			category: "Olahraga & Outdoor",
-			products: 28,
-			createdAt: "01/02/2026",
-			description: "Perlengkapan fitness gym, tenda camping, matras yoga, dan jersey sport.",
-		},
-		{
-			id: "cat-8",
-			code: "OTO",
-			category: "Otomotif & Kendaraan",
-			products: 15,
-			createdAt: "25/02/2026",
-			description: "Helm motor, oli mesin, lampu LED mobil, dan perkakas darurat jalan.",
-		},
-		{
-			id: "cat-9",
-			code: "MKN",
-			category: "Makanan & Minuman",
-			products: 56,
-			createdAt: "05/01/2026",
-			description: "Kopi biji nusantara, snack camilan gurih, dan minuman kesehatan siap saji.",
-		},
-		{
-			id: "cat-10",
-			code: "IBU",
-			category: "Ibu & Perlengkapan Bayi",
-			products: 22,
-			createdAt: "12/03/2026",
-			description: "Stroller bayi, botol susu steril, popok lembut, dan perlengkapan MPASI.",
-		},
-		{
-			id: "cat-11",
-			code: "HOB",
-			category: "Hobi & Koleksi Mainan",
-			products: 14,
-			createdAt: "08/02/2026",
-			description: "Action figure anime, diecast mobil 1:64, papan boardgame, dan puzzle 3D.",
-		},
-		{
-			id: "cat-12",
-			code: "BKK",
-			category: "Buku & Alat Kantor",
-			products: 35,
-			createdAt: "19/01/2026",
-			description: "Buku bisnis & manajemen, notebook jurnal, pulpen gel, dan binder file.",
-		},
-	]);
+	// Global MasterState (no redundant per-page fetch)
+	const master = getMasterState();
+	const categories = $derived.by<ProductCategoryRecord[]>(() =>
+		master.categories.map((c) => ({
+			id: c.id,
+			code: c.code ?? "",
+			name: c.name,
+			category: c.name,
+			parentId: c.parentId ?? null,
+			parent: c.parent
+				? { id: c.parent.id, code: c.parent.code, name: c.parent.name }
+				: null,
+			products: c._count?.products ?? 0,
+			createdAt: c.createdAt
+				? new Date(c.createdAt).toLocaleDateString("en-US", {
+						year: "numeric",
+						month: "short",
+						day: "2-digit",
+					})
+				: "-",
+			description: c.description || "",
+		})),
+	);
+	const isLoading = false;
+	let isSubmitting = $state(false);
 
 	// Filter, Sort & Pagination states
 	let searchQuery = $state("");
 	let sortKey = $state<string | null>(null);
 	let sortDirection = $state<"asc" | "desc" | "none">("none");
 	let currentPage = $state(1);
-	let pageSize = $state(10); // Minimum 10 per page as specified
+	let pageSize = $state(10);
 
 	// Selection & Dialog states
 	let selectedIds = $state<(string | number)[]>([]);
 	let selectedCategory = $state<ProductCategoryRecord | null>(null);
 	let categoryToDelete = $state<ProductCategoryRecord | null>(null);
 
-	let isCreateModalOpen = $state(false);
+	// Unified Reusable Form Dialog (Create / Edit)
+	let isFormModalOpen = $state(false);
+	let modalMode = $state<"create" | "edit">("create");
 	let isDetailModalOpen = $state(false);
-	let isEditModalOpen = $state(false);
 	let isDeleteModalOpen = $state(false);
 	let isBulkDeleteModalOpen = $state(false);
+	let isParentCategorySelectOpen = $state(false);
+
+	// Notification toast
 	let toastMessage = $state<string | null>(null);
+	let toastType = $state<"success" | "error">("success");
 
 	// Form inputs for Create / Edit
+	// Schema: code CHAR(3) unique, name VARCHAR(32), parentId UUID?
 	let formCode = $state("");
-	let formCategoryName = $state("");
-	let formDescription = $state("");
+	let formName = $state("");
+	let formParentId = $state<string | null>(null);
+	let formParentBreadcrumb = $state("");
 
-	function showToast(msg: string) {
+	function showToast(msg: string, type: "success" | "error" = "success") {
 		toastMessage = msg;
+		toastType = type;
 		setTimeout(() => {
 			if (toastMessage === msg) toastMessage = null;
-		}, 3000);
-	}
-
-	function parseDate(dateStr: string): number {
-		const parts = dateStr.split("/");
-		if (parts.length === 3) {
-			const day = parseInt(parts[0], 10);
-			const month = parseInt(parts[1], 10) - 1;
-			const year = parseInt(parts[2], 10);
-			return new Date(year, month, day).getTime();
-		}
-		return 0;
+		}, 3500);
 	}
 
 	$effect(() => {
@@ -174,7 +105,50 @@
 		selectedIds = [];
 	});
 
-	// Table Columns configuration (Sorting on Category (Name) and CreatedAt)
+	// Build CategoryNode tree for CategorySelectDialog, excluding the active category & descendants to prevent cycles
+	const availableParentTree = $derived.by<CategoryNode[]>(() => {
+		const excludeId = modalMode === "edit" && selectedCategory ? selectedCategory.id : null;
+		const excludeSet = new Set<string>();
+
+		if (excludeId) {
+			excludeSet.add(excludeId);
+			let added = true;
+			while (added) {
+				added = false;
+				for (const c of categories) {
+					if (c.parentId && excludeSet.has(c.parentId) && !excludeSet.has(c.id)) {
+						excludeSet.add(c.id);
+						added = true;
+					}
+				}
+			}
+		}
+
+		const eligible = categories.filter((c) => !excludeSet.has(c.id));
+		const nodeMap = new Map<string, CategoryNode>();
+
+		for (const c of eligible) {
+			nodeMap.set(c.id, {
+				id: c.id,
+				name: c.name,
+				children: [],
+			});
+		}
+
+		const roots: CategoryNode[] = [];
+		for (const c of eligible) {
+			const node = nodeMap.get(c.id)!;
+			if (c.parentId && nodeMap.has(c.parentId)) {
+				nodeMap.get(c.parentId)!.children!.push(node);
+			} else {
+				roots.push(node);
+			}
+		}
+
+		return roots;
+	});
+
+	// Table Columns configuration (English first)
 	const columns = $derived<DataTableColumn<ProductCategoryRecord>[]>([
 		{
 			id: "code",
@@ -187,6 +161,11 @@
 			sortable: true,
 		},
 		{
+			id: "parent",
+			header: t("product.categories.colParent"),
+			align: "left",
+		},
+		{
 			id: "products",
 			header: t("product.categories.colProducts"),
 			align: "center",
@@ -195,7 +174,6 @@
 			id: "createdAt",
 			header: t("product.categories.colCreatedAt"),
 			sortable: true,
-			accessorFn: (row: ProductCategoryRecord) => parseDate(row.createdAt),
 		},
 		{
 			id: "actions",
@@ -204,14 +182,15 @@
 		},
 	]);
 
-	// Filtered categories based on search input (name)
+	// Filtered categories based on search input (name or code)
 	const filteredCategories = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
 		return categories.filter((item) => {
 			if (!q) return true;
 			return (
-				item.category.toLowerCase().includes(q) ||
-				item.code.toLowerCase().includes(q)
+				item.name.toLowerCase().includes(q) ||
+				item.code.toLowerCase().includes(q) ||
+				(item.parent && item.parent.name.toLowerCase().includes(q))
 			);
 		});
 	});
@@ -225,37 +204,23 @@
 
 	// Action Handlers
 	function openCreate() {
+		modalMode = "create";
+		selectedCategory = null;
 		formCode = "";
-		formCategoryName = "";
-		formDescription = "";
-		isCreateModalOpen = true;
+		formName = "";
+		formParentId = null;
+		formParentBreadcrumb = "";
+		isFormModalOpen = true;
 	}
 
-	function handleSaveCreate() {
-		if (!formCode.trim() || !formCategoryName.trim()) {
-			showToast(t("product.categories.codeNameRequired"));
-			return;
-		}
-
-		const cleanCode = formCode.trim().toUpperCase().slice(0, 3);
-		const today = new Date();
-		const day = String(today.getDate()).padStart(2, "0");
-		const month = String(today.getMonth() + 1).padStart(2, "0");
-		const year = today.getFullYear();
-		const formattedDate = `${day}/${month}/${year}`;
-
-		const newCat: ProductCategoryRecord = {
-			id: `cat-${Date.now()}`,
-			code: cleanCode,
-			category: formCategoryName.trim(),
-			products: 0,
-			createdAt: formattedDate,
-			description: formDescription.trim() || "New retail category.",
-		};
-
-		categories = [newCat, ...categories];
-		isCreateModalOpen = false;
-		showToast(t("product.categories.categoryCreated", { name: newCat.category, code: newCat.code }));
+	function openEdit(cat: ProductCategoryRecord) {
+		modalMode = "edit";
+		selectedCategory = cat;
+		formCode = cat.code;
+		formName = cat.name || cat.category;
+		formParentId = cat.parentId ?? null;
+		formParentBreadcrumb = cat.parent ? cat.parent.name : "";
+		isFormModalOpen = true;
 	}
 
 	function openDetail(cat: ProductCategoryRecord) {
@@ -263,35 +228,69 @@
 		isDetailModalOpen = true;
 	}
 
-	function openEdit(cat: ProductCategoryRecord) {
-		selectedCategory = cat;
-		formCode = cat.code;
-		formCategoryName = cat.category;
-		formDescription = cat.description || "";
-		isEditModalOpen = true;
-	}
+	// Unified Form Submission (Create / Edit)
+	async function handleFormSubmit() {
+		const cleanCode = formCode.trim().toUpperCase();
+		const cleanName = formName.trim();
 
-	function handleSaveEdit() {
-		if (!selectedCategory) return;
-		if (!formCode.trim() || !formCategoryName.trim()) {
-			showToast(t("product.categories.codeNameRequired"));
+		if (cleanCode.length !== 3) {
+			showToast("Category code must be exactly 3 uppercase letters (e.g. ELC)", "error");
 			return;
 		}
 
-		const cleanCode = formCode.trim().toUpperCase().slice(0, 3);
-		categories = categories.map((c) =>
-			c.id === selectedCategory?.id
-				? {
-						...c,
-						code: cleanCode,
-						category: formCategoryName.trim(),
-						description: formDescription.trim(),
-					}
-				: c,
-		);
+		if (!cleanName || cleanName.length > 32) {
+			showToast("Category name must be between 1 and 32 characters", "error");
+			return;
+		}
 
-		isEditModalOpen = false;
-		showToast(t("product.categories.categoryUpdated", { name: formCategoryName }));
+		isSubmitting = true;
+		try {
+			if (modalMode === "create") {
+				const res = await fetch("/api/v1/products/taxonomy/categories", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						code: cleanCode,
+						name: cleanName,
+						parentId: formParentId || null,
+					}),
+				});
+
+				const json = await res.json();
+				if (!res.ok) {
+					throw new Error(json.message || "Failed to create category");
+				}
+
+				showToast(t("product.categories.categoryCreated", { name: cleanName, code: cleanCode }));
+				isFormModalOpen = false;
+				await invalidate("app:master-data");
+			} else {
+				if (!selectedCategory) return;
+
+				const res = await fetch(`/api/v1/products/taxonomy/categories/${selectedCategory.id}`, {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						name: cleanName,
+						parentId: formParentId || null,
+					}),
+				});
+
+				const json = await res.json();
+				if (!res.ok) {
+					throw new Error(json.message || "Failed to update category");
+				}
+
+				showToast(t("product.categories.categoryUpdated", { name: cleanName }));
+				isFormModalOpen = false;
+				await invalidate("app:master-data");
+			}
+		} catch (err: any) {
+			console.error("Category save error:", err);
+			showToast(err.message || "Operation failed", "error");
+		} finally {
+			isSubmitting = false;
+		}
 	}
 
 	function handleOpenDelete(cat: ProductCategoryRecord) {
@@ -299,14 +298,28 @@
 		isDeleteModalOpen = true;
 	}
 
-	function handleConfirmDelete() {
+	async function handleConfirmDelete() {
 		if (!categoryToDelete) return;
-		const deletedName = categoryToDelete.category;
-		categories = categories.filter((c) => c.id !== categoryToDelete?.id);
-		selectedIds = selectedIds.filter((id) => id !== categoryToDelete?.id);
-		showToast(t("product.categories.categoryDeleted", { name: deletedName }));
-		isDeleteModalOpen = false;
-		categoryToDelete = null;
+		const deletedName = categoryToDelete.name;
+
+		try {
+			const res = await fetch(`/api/v1/products/taxonomy/categories/${categoryToDelete.id}`, {
+				method: "DELETE",
+			});
+
+			const json = await res.json();
+			if (!res.ok) {
+				throw new Error(json.message || "Failed to delete category");
+			}
+
+			showToast(t("product.categories.categoryDeleted", { name: deletedName }));
+			isDeleteModalOpen = false;
+			categoryToDelete = null;
+			await invalidate("app:master-data");
+		} catch (err: any) {
+			console.error("Delete category error:", err);
+			showToast(err.message || "Cannot delete category", "error");
+		}
 	}
 
 	function handleOpenBulkDelete(ids?: (string | number)[]) {
@@ -315,12 +328,37 @@
 		isBulkDeleteModalOpen = true;
 	}
 
-	function handleConfirmBulkDelete() {
-		const count = selectedIds.length;
-		categories = categories.filter((c) => !selectedIds.includes(c.id));
+	async function handleConfirmBulkDelete() {
+		const targetIds = [...selectedIds];
+		let successCount = 0;
+		let failedMessages: string[] = [];
+
+		for (const id of targetIds) {
+			try {
+				const res = await fetch(`/api/v1/products/taxonomy/categories/${id}`, {
+					method: "DELETE",
+				});
+				if (res.ok) {
+					successCount++;
+				} else {
+					const json = await res.json();
+					failedMessages.push(json.message || `ID ${id} failed`);
+				}
+			} catch (e: any) {
+				failedMessages.push(e.message || `ID ${id} error`);
+			}
+		}
+
 		selectedIds = [];
 		isBulkDeleteModalOpen = false;
-		showToast(t("product.categories.bulkCategoriesDeleted", { count }));
+		await invalidate("app:master-data");
+
+		if (successCount > 0) {
+			showToast(t("product.categories.bulkCategoriesDeleted", { count: successCount }));
+		}
+		if (failedMessages.length > 0) {
+			showToast(`Some categories could not be deleted: ${failedMessages[0]}`, "error");
+		}
 	}
 </script>
 
@@ -332,25 +370,29 @@
 	<!-- Toast Notification Banner -->
 	{#if toastMessage}
 		<div
-			class="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 rounded-xl border border-primary/20 bg-background/95 px-4 py-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-bottom-3"
+			class="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-bottom-3 {toastType === 'error'
+				? 'border-red-500/30 bg-red-50/95 text-red-900 dark:bg-red-950/95 dark:text-red-200'
+				: 'border-primary/20 bg-background/95 text-foreground'}"
 		>
 			<div
-				class="flex size-5 items-center justify-center rounded-full bg-primary/10 text-primary"
+				class="flex size-5 items-center justify-center rounded-full {toastType === 'error'
+					? 'bg-red-500/20 text-red-600 dark:text-red-400'
+					: 'bg-primary/10 text-primary'}"
 			>
-				<CheckIcon class="size-3" />
+				{#if toastType === "error"}
+					<AlertCircleIcon class="size-3" />
+				{:else}
+					<CheckIcon class="size-3" />
+				{/if}
 			</div>
 			<span>{toastMessage}</span>
 		</div>
 	{/if}
 
-	<!-- Header & Action Bar [Title Modul judul dan sub judul (kegunaan) - tombol create] (justify between - center) -->
-	<div
-		class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
-	>
+	<!-- Header & Action Bar -->
+	<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 		<div>
-			<h1
-				class="font-heading text-2xl font-bold tracking-tight text-foreground md:text-3xl"
-			>
+			<h1 class="font-heading text-2xl font-bold tracking-tight text-foreground md:text-3xl">
 				{t("product.categories.title")}
 			</h1>
 			<p class="text-xs sm:text-sm text-muted-foreground mt-1.5">
@@ -370,10 +412,10 @@
 		</div>
 	</div>
 
-	<!-- Search & Filters Container [search kolom (name) - width full, tombol reset] (full size) -->
+	<!-- Search & Filters Container -->
 	<div class="w-full space-y-3">
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-			<!-- Search Column (name) - width full -->
+			<!-- Search Column (name / code) -->
 			<div class="relative flex-1">
 				<SearchIcon
 					class="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground z-10"
@@ -425,7 +467,7 @@
 		</div>
 	</div>
 
-	<!-- Categories Table Card (DataTable with Pagination min 10 & Sorting on Name and CreatedAt) -->
+	<!-- Categories Table Card -->
 	<DataTable
 		data={filteredCategories}
 		{columns}
@@ -434,7 +476,7 @@
 		perPageOptions={[10, 20, 50, 100]}
 		bind:sortKey
 		bind:sortDirection
-		emptyMessage={t("product.categories.emptyState")}
+		emptyMessage={isLoading ? t("product.categories.loading") : t("product.categories.emptyState")}
 		emptyIcon={TagsIcon}
 		selectable={true}
 		bind:selectedIds
@@ -448,32 +490,44 @@
 			column: DataTableColumn<ProductCategoryRecord>;
 		})}
 			{#if column.id === "code"}
-				<!-- Code: 3 huruf misal ELC -->
+				<!-- Code: 3 letters uppercase (e.g. ELC) -->
 				<span
 					class="inline-flex items-center justify-center font-mono font-bold text-xs tracking-wider text-primary bg-primary/10 border border-primary/20 px-2.5 py-1 rounded-md"
 				>
 					{item.code}
 				</span>
 			{:else if column.id === "category"}
-				<!-- Category: nama kategori -->
+				<!-- Category Name -->
 				<div class="flex flex-col">
 					<button
 						type="button"
 						class="text-left text-xs font-semibold text-foreground hover:text-primary transition-colors cursor-pointer"
 						onclick={() => openDetail(item)}
 					>
-						{item.category}
+						{item.name}
 					</button>
-					{#if item.description}
-						<span
-							class="text-[11px] text-muted-foreground truncate max-w-sm mt-0.5"
-						>
-							{item.description}
+					{#if item.parent}
+						<span class="text-[11px] text-muted-foreground truncate max-w-sm mt-0.5 flex items-center gap-1">
+							<FolderTreeIcon class="size-3 text-muted-foreground/70" />
+							<span>Subcategory of <strong class="font-medium text-foreground">{item.parent.name}</strong></span>
 						</span>
 					{/if}
 				</div>
+			{:else if column.id === "parent"}
+				<!-- Parent Category badge -->
+				{#if item.parent}
+					<span class="inline-flex items-center gap-1.5 text-xs font-medium text-foreground bg-muted/50 border border-border/60 px-2 py-0.5 rounded-md">
+						<FolderTreeIcon class="size-3 text-muted-foreground" />
+						<span>{item.parent.name}</span>
+						<span class="font-mono text-[10px] text-muted-foreground uppercase">({item.parent.code})</span>
+					</span>
+				{:else}
+					<span class="inline-flex items-center text-xs text-muted-foreground italic font-normal">
+						{t("product.categories.rootCategory")}
+					</span>
+				{/if}
 			{:else if column.id === "products"}
-				<!-- Products: count (17) -->
+				<!-- Products count -->
 				<span
 					class="inline-flex items-center gap-1.5 font-semibold text-xs text-foreground bg-muted/60 px-2.5 py-1 rounded-md"
 				>
@@ -481,7 +535,7 @@
 					{item.products}
 				</span>
 			{:else if column.id === "createdAt"}
-				<!-- CreatedAt: 18/02/2026 -->
+				<!-- CreatedAt -->
 				<span
 					class="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground"
 				>
@@ -489,7 +543,7 @@
 					{item.createdAt}
 				</span>
 			{:else if column.id === "actions"}
-				<!-- Actions: More button with Dropdown menu (detail, edit, delete) -->
+				<!-- Actions: More button with Dropdown menu -->
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger
 						class={buttonVariants({
@@ -514,9 +568,7 @@
 							onclick={() => openEdit(item)}
 							class="cursor-pointer gap-2 text-xs py-1.5"
 						>
-							<PencilIcon
-								class="size-3.5 text-muted-foreground"
-							/>
+							<PencilIcon class="size-3.5 text-muted-foreground" />
 							<span>{t("product.categories.actionEdit")}</span>
 						</DropdownMenu.Item>
 						<DropdownMenu.Separator />
@@ -534,91 +586,172 @@
 	</DataTable>
 </div>
 
-<!-- Modal 1: Create Category -->
-<Dialog.Root bind:open={isCreateModalOpen}>
+<!-- Reusable Unified Dialog (Create & Edit) -->
+<Dialog.Root bind:open={isFormModalOpen}>
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
 			<Dialog.Title class="text-base font-bold text-foreground">
-				{t("product.categories.createCategoryTitle")}
+				{modalMode === "create"
+					? t("product.categories.formDialogTitleCreate")
+					: t("product.categories.formDialogTitleEdit")}
 			</Dialog.Title>
 			<Dialog.Description class="text-xs text-muted-foreground">
-				{t("product.categories.createCategoryDesc")}
+				{modalMode === "create"
+					? t("product.categories.formDialogDescCreate")
+					: t("product.categories.formDialogDescEdit")}
 			</Dialog.Description>
 		</Dialog.Header>
 
 		<form
 			onsubmit={(e) => {
 				e.preventDefault();
-				handleSaveCreate();
+				handleFormSubmit();
 			}}
 			class="space-y-4 py-2 text-xs"
 		>
+			<!-- 1. Category Code: String @unique @db.Char(3) -->
 			<div class="space-y-1.5">
-				<Label for="create-cat-code" class="text-xs font-semibold">
-					{t("product.categories.categoryCode")} <span class="text-red-500">*</span>
-				</Label>
+				<div class="flex items-center justify-between">
+					<Label for="cat-form-code" class="text-xs font-semibold">
+						{t("product.categories.categoryCode")} <span class="text-red-500">*</span>
+					</Label>
+					{#if modalMode === "edit"}
+						<span class="text-[10px] text-muted-foreground uppercase tracking-wider font-mono bg-muted px-1.5 py-0.5 rounded">
+							Read-only
+						</span>
+					{/if}
+				</div>
 				<Input
-					id="create-cat-code"
+					id="cat-form-code"
 					type="text"
 					maxlength={3}
 					bind:value={formCode}
+					disabled={modalMode === "edit"}
 					placeholder="e.g. ELC"
-					class="h-9 text-xs font-mono uppercase tracking-wider"
+					class="h-9 text-xs font-mono uppercase tracking-wider disabled:bg-muted/60 disabled:cursor-not-allowed"
 					required
 				/>
 				<span class="text-[11px] text-muted-foreground">
-					{t("product.categories.codeHint")}
+					{modalMode === "edit"
+						? "Category prefix code cannot be modified once created."
+						: t("product.categories.codeHint")}
 				</span>
 			</div>
 
+			<!-- 2. Category Name: String @db.VarChar(32) -->
 			<div class="space-y-1.5">
-				<Label for="create-cat-name" class="text-xs font-semibold">
+				<Label for="cat-form-name" class="text-xs font-semibold">
 					{t("product.categories.categoryName")} <span class="text-red-500">*</span>
 				</Label>
 				<Input
-					id="create-cat-name"
+					id="cat-form-name"
 					type="text"
-					bind:value={formCategoryName}
+					maxlength={32}
+					bind:value={formName}
 					placeholder="e.g. Gadgets & Electronics"
 					class="h-9 text-xs"
 					required
 				/>
+				<div class="flex justify-between text-[11px] text-muted-foreground">
+					<span>Maximum 32 characters</span>
+					<span class="font-mono">{formName.length}/32</span>
+				</div>
 			</div>
 
+			<!-- 3. Parent Category Selection using CategorySelectDialog: String? @map("parent_id") @db.Uuid -->
 			<div class="space-y-1.5">
-				<Label for="create-cat-desc" class="text-xs font-semibold">
-					{t("product.categories.description")}
+				<Label class="text-xs font-semibold">
+					{t("product.categories.parentCategory")}
 				</Label>
-				<textarea
-					id="create-cat-desc"
-					rows="3"
-					bind:value={formDescription}
-					placeholder={t("product.categories.descPlaceholder")}
-					class="w-full rounded-md border border-border bg-background p-2.5 text-xs text-foreground focus:border-primary focus:outline-hidden"
-				></textarea>
+				<div class="flex items-center gap-2">
+					<div
+						class="flex-1 flex items-center justify-between h-9 px-3 rounded-md border border-border bg-background text-xs"
+					>
+						{#if formParentId && formParentBreadcrumb}
+							<span class="font-medium text-foreground truncate flex items-center gap-1.5">
+								<FolderTreeIcon class="size-3.5 text-primary" />
+								{formParentBreadcrumb}
+							</span>
+						{:else}
+							<span class="text-muted-foreground italic">
+								{t("product.categories.rootCategory")}
+							</span>
+						{/if}
+						{#if formParentId}
+							<button
+								type="button"
+								onclick={() => {
+									formParentId = null;
+									formParentBreadcrumb = "";
+								}}
+								class="text-muted-foreground hover:text-red-500 p-0.5 transition-colors cursor-pointer"
+								title={t("product.categories.clearParent")}
+								aria-label="Clear parent category"
+							>
+								<XIcon class="size-3.5" />
+							</button>
+						{/if}
+					</div>
+					<Button.Root
+						type="button"
+						variant="outline"
+						size="sm"
+						onclick={() => (isParentCategorySelectOpen = true)}
+						class="h-9 text-xs shrink-0 gap-1.5 cursor-pointer"
+					>
+						<FolderTreeIcon class="size-3.5" />
+						<span>{formParentId ? "Change" : "Browse"}</span>
+					</Button.Root>
+				</div>
+				<span class="text-[11px] text-muted-foreground">
+					{t("product.categories.parentCategoryPlaceholder")}
+				</span>
 			</div>
 
 			<Dialog.Footer class="pt-2 gap-2">
 				<Button.Root
 					type="button"
 					variant="outline"
-					onclick={() => (isCreateModalOpen = false)}
-					class="h-9 text-xs"
+					onclick={() => (isFormModalOpen = false)}
+					class="h-9 text-xs cursor-pointer"
+					disabled={isSubmitting}
 				>
 					{t("common.cancel")}
 				</Button.Root>
 				<Button.Root
 					type="submit"
-					class="h-9 text-xs bg-primary text-white hover:bg-primary/90"
+					disabled={isSubmitting}
+					class="h-9 text-xs bg-primary text-white hover:bg-primary/90 gap-1.5 cursor-pointer"
 				>
-					{t("common.save")}
+					{#if isSubmitting}
+						<Loader2Icon class="size-3.5 animate-spin" />
+					{/if}
+					<span>
+						{modalMode === "create"
+							? t("common.save")
+							: t("product.categories.saveChanges")}
+					</span>
 				</Button.Root>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>
 </Dialog.Root>
 
-<!-- Modal 2: Detail Category -->
+<!-- CategorySelectDialog instance for selecting Parent Category -->
+<CategorySelectDialog
+	bind:open={isParentCategorySelectOpen}
+	value={formParentBreadcrumb}
+	categories={availableParentTree}
+	title={t("product.categories.chooseParent")}
+	onSelect={(breadcrumb, selectedNode) => {
+		if (selectedNode) {
+			formParentId = selectedNode.id;
+			formParentBreadcrumb = breadcrumb;
+		}
+	}}
+/>
+
+<!-- Detail Dialog -->
 <Dialog.Root bind:open={isDetailModalOpen}>
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
@@ -640,7 +773,7 @@
 					</span>
 					<div>
 						<h3 class="font-heading text-sm font-bold text-foreground">
-							{selectedCategory.category}
+							{selectedCategory.name}
 						</h3>
 						<p class="text-xs text-muted-foreground mt-0.5">
 							{t("product.categories.registeredProducts", { count: selectedCategory.products })}
@@ -664,14 +797,17 @@
 					</div>
 				</div>
 
-				{#if selectedCategory.description}
-					<div class="p-3 rounded-lg border border-border/60 bg-card">
-						<span class="text-muted-foreground block text-[11px] mb-1">{t("product.categories.description")}</span>
-						<p class="text-foreground text-xs leading-relaxed">
-							{selectedCategory.description}
-						</p>
-					</div>
-				{/if}
+				<div class="p-3 rounded-lg border border-border/60 bg-card">
+					<span class="text-muted-foreground block text-[11px] mb-1">{t("product.categories.parentCategory")}</span>
+					<p class="text-foreground text-xs font-medium flex items-center gap-1.5">
+						{#if selectedCategory.parent}
+							<FolderTreeIcon class="size-3.5 text-primary" />
+							<span>{selectedCategory.parent.name} ({selectedCategory.parent.code})</span>
+						{:else}
+							<span class="text-muted-foreground italic">{t("product.categories.rootCategory")}</span>
+						{/if}
+					</p>
+				</div>
 			</div>
 		{/if}
 
@@ -679,7 +815,7 @@
 			<Button.Root
 				variant="outline"
 				onclick={() => (isDetailModalOpen = false)}
-				class="h-9 text-xs"
+				class="h-9 text-xs cursor-pointer"
 			>
 				{t("common.cancel")}
 			</Button.Root>
@@ -687,87 +823,7 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-<!-- Modal 3: Edit Category -->
-<Dialog.Root bind:open={isEditModalOpen}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title class="text-base font-bold text-foreground">
-				{t("product.categories.editCategoryTitle")}
-			</Dialog.Title>
-			<Dialog.Description class="text-xs text-muted-foreground">
-				{t("product.categories.editCategoryDesc")}
-			</Dialog.Description>
-		</Dialog.Header>
-
-		{#if selectedCategory}
-			<form
-				onsubmit={(e) => {
-					e.preventDefault();
-					handleSaveEdit();
-				}}
-				class="space-y-4 py-2 text-xs"
-			>
-				<div class="space-y-1.5">
-					<Label for="edit-cat-code" class="text-xs font-semibold">
-						{t("product.categories.categoryCode")} <span class="text-red-500">*</span>
-					</Label>
-					<Input
-						id="edit-cat-code"
-						type="text"
-						maxlength={3}
-						bind:value={formCode}
-						class="h-9 text-xs font-mono uppercase tracking-wider"
-						required
-					/>
-				</div>
-
-				<div class="space-y-1.5">
-					<Label for="edit-cat-name" class="text-xs font-semibold">
-						{t("product.categories.categoryName")} <span class="text-red-500">*</span>
-					</Label>
-					<Input
-						id="edit-cat-name"
-						type="text"
-						bind:value={formCategoryName}
-						class="h-9 text-xs"
-						required
-					/>
-				</div>
-
-				<div class="space-y-1.5">
-					<Label for="edit-cat-desc" class="text-xs font-semibold">
-						{t("product.categories.description")}
-					</Label>
-					<textarea
-						id="edit-cat-desc"
-						rows="3"
-						bind:value={formDescription}
-						class="w-full rounded-md border border-border bg-background p-2.5 text-xs text-foreground focus:border-primary focus:outline-hidden"
-					></textarea>
-				</div>
-
-				<Dialog.Footer class="pt-2 gap-2">
-					<Button.Root
-						type="button"
-						variant="outline"
-						onclick={() => (isEditModalOpen = false)}
-						class="h-9 text-xs"
-					>
-						{t("common.cancel")}
-					</Button.Root>
-					<Button.Root
-						type="submit"
-						class="h-9 text-xs bg-primary text-white hover:bg-primary/90"
-					>
-						{t("common.save")}
-					</Button.Root>
-				</Dialog.Footer>
-			</form>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
-
-<!-- Modal 4: Delete Confirmation (Single & Bulk) -->
+<!-- Delete Confirmation Dialog (Single) -->
 <ConfirmDialog
 	bind:open={isDeleteModalOpen}
 	title={t("product.categories.deleteTitle")}
@@ -781,7 +837,7 @@
 		<p>
 			{t("product.categories.deleteConfirmSingleQuestion")}
 			<strong class="text-red-600 dark:text-red-400 font-bold">
-				{categoryToDelete.category} ({categoryToDelete.code})
+				{categoryToDelete.name} ({categoryToDelete.code})
 			</strong>?
 		</p>
 		<p class="text-xs text-muted-foreground">
@@ -790,6 +846,7 @@
 	{/if}
 </ConfirmDialog>
 
+<!-- Bulk Delete Confirmation Dialog -->
 <ConfirmDialog
 	bind:open={isBulkDeleteModalOpen}
 	title={t("product.categories.deleteBulkTitle", { count: selectedIds.length })}

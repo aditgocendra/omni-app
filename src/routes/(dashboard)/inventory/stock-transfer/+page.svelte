@@ -24,6 +24,35 @@
 	import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
 	import CalendarIcon from "@lucide/svelte/icons/calendar";
 	import PackageIcon from "@lucide/svelte/icons/package";
+	import { onMount } from "svelte";
+
+	async function loadLiveTransfers() {
+		try {
+			const res = await fetch("/api/v1/inventory/transfers?limit=50");
+			if (res.ok) {
+				const json = await res.json();
+				if (json.data?.transfers && Array.isArray(json.data.transfers) && json.data.transfers.length > 0) {
+					const liveTransfers: StockTransferRecord[] = json.data.transfers.map((t: any) => ({
+						id: t.id,
+						codeTransfer: t.code,
+						date: new Date(t.createdAt).toLocaleDateString("id-ID"),
+						origin: t.fromWarehouse ? `${t.fromWarehouse.name} (${t.fromWarehouse.code})` : "Pusat / Request",
+						destination: t.toWarehouse ? `${t.toWarehouse.name} (${t.toWarehouse.code})` : "-",
+						products: t.items?.reduce((sum: number, it: any) => sum + (it.shippedQty || it.requestedQty || 0), 0) || 0,
+						status: t.status === "COMPLETED" ? "Success" : (t.status === "CANCELLED" || t.status === "REJECTED") ? "Cancelled" : "Pending",
+						manager: "Warehouse Ops",
+					}));
+					transfers = liveTransfers;
+				}
+			}
+		} catch (e) {
+			console.error("Failed to load transfers from API:", e);
+		}
+	}
+
+	onMount(() => {
+		loadLiveTransfers();
+	});
 
 	// Initial dataset based on prompt examples
 	let transfers = $state<StockTransferRecord[]>([

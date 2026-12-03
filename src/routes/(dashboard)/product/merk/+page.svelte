@@ -11,6 +11,8 @@
 		type DataTableColumn,
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
+	import { invalidate } from "$app/navigation";
+	import { getMasterState } from "$lib/state/master.svelte.js";
 	import type { ProductMerkRecord } from "$lib/types/index.js";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
@@ -23,137 +25,69 @@
 	import CalendarIcon from "@lucide/svelte/icons/calendar";
 	import XIcon from "@lucide/svelte/icons/x";
 	import CheckIcon from "@lucide/svelte/icons/check";
+	import AlertCircleIcon from "@lucide/svelte/icons/alert-circle";
 	import TagIcon from "@lucide/svelte/icons/tag";
 	import PackageIcon from "@lucide/svelte/icons/package";
-	import GlobeIcon from "@lucide/svelte/icons/globe";
+	import Loader2Icon from "@lucide/svelte/icons/loader-2";
+	import LinkIcon from "@lucide/svelte/icons/link";
+	import { onMount } from "svelte";
 
-	// Initial dataset matching specifications
-	let merks = $state<ProductMerkRecord[]>([
-		{
-			id: "mrk-1",
-			merk: "Apple",
-			products: 21,
-			createdAt: "18/02/2026",
-			origin: "Amerika Serikat",
-		},
-		{
-			id: "mrk-2",
-			merk: "Samsung",
-			products: 35,
-			createdAt: "20/02/2026",
-			origin: "Korea Selatan",
-		},
-		{
-			id: "mrk-3",
-			merk: "Sony",
-			products: 18,
-			createdAt: "15/01/2026",
-			origin: "Jepang",
-		},
-		{
-			id: "mrk-4",
-			merk: "Nike",
-			products: 46,
-			createdAt: "10/03/2026",
-			origin: "Amerika Serikat",
-		},
-		{
-			id: "mrk-5",
-			merk: "Logitech",
-			products: 29,
-			createdAt: "22/01/2026",
-			origin: "Swiss",
-		},
-		{
-			id: "mrk-6",
-			merk: "Asus",
-			products: 14,
-			createdAt: "14/02/2026",
-			origin: "Taiwan",
-		},
-		{
-			id: "mrk-7",
-			merk: "Xiaomi",
-			products: 52,
-			createdAt: "01/02/2026",
-			origin: "Tiongkok",
-		},
-		{
-			id: "mrk-8",
-			merk: "Adidas",
-			products: 39,
-			createdAt: "25/02/2026",
-			origin: "Jerman",
-		},
-		{
-			id: "mrk-9",
-			merk: "Dyson",
-			products: 11,
-			createdAt: "05/01/2026",
-			origin: "Inggris",
-		},
-		{
-			id: "mrk-10",
-			merk: "Keychron",
-			products: 16,
-			createdAt: "12/03/2026",
-			origin: "Hong Kong",
-		},
-		{
-			id: "mrk-11",
-			merk: "Bose",
-			products: 12,
-			createdAt: "08/02/2026",
-			origin: "Amerika Serikat",
-		},
-		{
-			id: "mrk-12",
-			merk: "Philips",
-			products: 27,
-			createdAt: "19/01/2026",
-			origin: "Belanda",
-		},
-	]);
+	// Live dataset
+	// Global MasterState (no redundant per-page fetch)
+	const master = getMasterState();
+	const merks = $derived.by<ProductMerkRecord[]>(() =>
+		master.brands.map((b) => ({
+			id: b.id,
+			name: b.name,
+			merk: b.name,
+			slug: b.slug,
+			products: b._count?.products ?? 0,
+			createdAt: b.createdAt
+				? new Date(b.createdAt).toLocaleDateString("en-US", {
+						year: "numeric",
+						month: "short",
+						day: "2-digit",
+					})
+				: "-",
+		})),
+	);
+	const isLoading = false;
+	let isSubmitting = $state(false);
 
 	// Filter, Sort & Pagination states
 	let searchQuery = $state("");
 	let sortKey = $state<string | null>(null);
 	let sortDirection = $state<"asc" | "desc" | "none">("none");
 	let currentPage = $state(1);
-	let pageSize = $state(10); // Minimum 10 per page as specified
+	let pageSize = $state(10);
 
 	// Selection & Dialog states
 	let selectedIds = $state<(string | number)[]>([]);
 	let selectedMerk = $state<ProductMerkRecord | null>(null);
 	let merkToDelete = $state<ProductMerkRecord | null>(null);
 
-	let isCreateModalOpen = $state(false);
+	// Unified Reusable Form Dialog (Create / Edit)
+	let isFormModalOpen = $state(false);
+	let modalMode = $state<"create" | "edit">("create");
 	let isDetailModalOpen = $state(false);
-	let isEditModalOpen = $state(false);
 	let isDeleteModalOpen = $state(false);
 	let isBulkDeleteModalOpen = $state(false);
+
+	// Notification toast
 	let toastMessage = $state<string | null>(null);
+	let toastType = $state<"success" | "error">("success");
 
 	// Form inputs for Create / Edit
-	let formMerkName = $state("");
-	let formOrigin = $state("");
+	// Schema: name VARCHAR(100), slug VARCHAR(100) unique
+	let formName = $state("");
+	let formSlug = $state("");
 
-	function showToast(msg: string) {
+	function showToast(msg: string, type: "success" | "error" = "success") {
 		toastMessage = msg;
+		toastType = type;
 		setTimeout(() => {
 			if (toastMessage === msg) toastMessage = null;
-		}, 3000);
-	}
-
-	function parseDate(dateStr: string): number {
-		const parts = dateStr.split("/");
-		if (parts.length === 3) {
-			const day = parseInt(parts[0], 10);
-			const month = parseInt(parts[1], 10) - 1;
-			const year = parseInt(parts[2], 10);
-			return new Date(year, month, day).getTime();
-		}
-		return 0;
+		}, 3500);
 	}
 
 	$effect(() => {
@@ -162,11 +96,16 @@
 		selectedIds = [];
 	});
 
-	// Table Columns configuration (Sorting on Merk (Name) and CreatedAt)
+	// Table Columns configuration (English first)
 	const columns = $derived<DataTableColumn<ProductMerkRecord>[]>([
 		{
 			id: "merk",
 			header: t("product.merk.colMerk"),
+			sortable: true,
+		},
+		{
+			id: "slug",
+			header: t("product.merk.slug"),
 			sortable: true,
 		},
 		{
@@ -178,7 +117,6 @@
 			id: "createdAt",
 			header: t("product.merk.colCreatedAt"),
 			sortable: true,
-			accessorFn: (row: ProductMerkRecord) => parseDate(row.createdAt),
 		},
 		{
 			id: "actions",
@@ -187,14 +125,15 @@
 		},
 	]);
 
-	// Filtered merks based on search input (name)
+	// Filtered merks based on search input (name or slug)
 	const filteredMerks = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
 		return merks.filter((item) => {
 			if (!q) return true;
 			return (
-				item.merk.toLowerCase().includes(q) ||
-				(item.origin && item.origin.toLowerCase().includes(q))
+				(item.name && item.name.toLowerCase().includes(q)) ||
+				(item.merk && item.merk.toLowerCase().includes(q)) ||
+				(item.slug && item.slug.toLowerCase().includes(q))
 			);
 		});
 	});
@@ -208,34 +147,19 @@
 
 	// Action Handlers
 	function openCreate() {
-		formMerkName = "";
-		formOrigin = "";
-		isCreateModalOpen = true;
+		modalMode = "create";
+		selectedMerk = null;
+		formName = "";
+		formSlug = "";
+		isFormModalOpen = true;
 	}
 
-	function handleSaveCreate() {
-		if (!formMerkName.trim()) {
-			showToast("Nama merk wajib diisi.");
-			return;
-		}
-
-		const today = new Date();
-		const day = String(today.getDate()).padStart(2, "0");
-		const month = String(today.getMonth() + 1).padStart(2, "0");
-		const year = today.getFullYear();
-		const formattedDate = `${day}/${month}/${year}`;
-
-		const newMerk: ProductMerkRecord = {
-			id: `mrk-${Date.now()}`,
-			merk: formMerkName.trim(),
-			products: 0,
-			createdAt: formattedDate,
-			origin: formOrigin.trim() || "Global",
-		};
-
-		merks = [newMerk, ...merks];
-		isCreateModalOpen = false;
-		showToast(t("product.merk.merkCreated", { name: newMerk.merk }));
+	function openEdit(m: ProductMerkRecord) {
+		modalMode = "edit";
+		selectedMerk = m;
+		formName = m.name || m.merk;
+		formSlug = m.slug;
+		isFormModalOpen = true;
 	}
 
 	function openDetail(m: ProductMerkRecord) {
@@ -243,32 +167,63 @@
 		isDetailModalOpen = true;
 	}
 
-	function openEdit(m: ProductMerkRecord) {
-		selectedMerk = m;
-		formMerkName = m.merk;
-		formOrigin = m.origin || "";
-		isEditModalOpen = true;
-	}
+	// Unified Form Submission (Create / Edit)
+	async function handleFormSubmit() {
+		const cleanName = formName.trim();
+		const cleanSlug = formSlug.trim();
 
-	function handleSaveEdit() {
-		if (!selectedMerk) return;
-		if (!formMerkName.trim()) {
-			showToast(t("product.merk.nameRequired"));
+		if (!cleanName || cleanName.length < 2 || cleanName.length > 100) {
+			showToast("Brand name must be between 2 and 100 characters", "error");
 			return;
 		}
 
-		merks = merks.map((m) =>
-			m.id === selectedMerk?.id
-				? {
-						...m,
-						merk: formMerkName.trim(),
-						origin: formOrigin.trim() || "Global",
-					}
-				: m,
-		);
+		isSubmitting = true;
+		try {
+			if (modalMode === "create") {
+				const res = await fetch("/api/v1/products/taxonomy/brands", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						name: cleanName,
+						slug: cleanSlug || undefined,
+					}),
+				});
 
-		isEditModalOpen = false;
-		showToast(t("product.merk.merkUpdated", { name: formMerkName }));
+				const json = await res.json();
+				if (!res.ok) {
+					throw new Error(json.message || "Failed to create brand");
+				}
+
+				showToast(t("product.merk.merkCreated", { name: cleanName }));
+				isFormModalOpen = false;
+				await invalidate("app:master-data");
+			} else {
+				if (!selectedMerk) return;
+
+				const res = await fetch(`/api/v1/products/taxonomy/brands/${selectedMerk.id}`, {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						name: cleanName,
+						slug: cleanSlug || undefined,
+					}),
+				});
+
+				const json = await res.json();
+				if (!res.ok) {
+					throw new Error(json.message || "Failed to update brand");
+				}
+
+				showToast(t("product.merk.merkUpdated", { name: cleanName }));
+				isFormModalOpen = false;
+				await invalidate("app:master-data");
+			}
+		} catch (err: any) {
+			console.error("Brand save error:", err);
+			showToast(err.message || "Operation failed", "error");
+		} finally {
+			isSubmitting = false;
+		}
 	}
 
 	function handleOpenDelete(m: ProductMerkRecord) {
@@ -276,14 +231,28 @@
 		isDeleteModalOpen = true;
 	}
 
-	function handleConfirmDelete() {
+	async function handleConfirmDelete() {
 		if (!merkToDelete) return;
-		const deletedName = merkToDelete.merk;
-		merks = merks.filter((m) => m.id !== merkToDelete?.id);
-		selectedIds = selectedIds.filter((id) => id !== merkToDelete?.id);
-		showToast(t("product.merk.merkDeleted", { name: deletedName }));
-		isDeleteModalOpen = false;
-		merkToDelete = null;
+		const deletedName = merkToDelete.name || merkToDelete.merk;
+
+		try {
+			const res = await fetch(`/api/v1/products/taxonomy/brands/${merkToDelete.id}`, {
+				method: "DELETE",
+			});
+
+			const json = await res.json();
+			if (!res.ok) {
+				throw new Error(json.message || "Failed to delete brand");
+			}
+
+			showToast(t("product.merk.merkDeleted", { name: deletedName }));
+			isDeleteModalOpen = false;
+			merkToDelete = null;
+			await invalidate("app:master-data");
+		} catch (err: any) {
+			console.error("Delete brand error:", err);
+			showToast(err.message || "Cannot delete brand", "error");
+		}
 	}
 
 	function handleOpenBulkDelete(ids?: (string | number)[]) {
@@ -292,12 +261,37 @@
 		isBulkDeleteModalOpen = true;
 	}
 
-	function handleConfirmBulkDelete() {
-		const count = selectedIds.length;
-		merks = merks.filter((m) => !selectedIds.includes(m.id));
+	async function handleConfirmBulkDelete() {
+		const targetIds = [...selectedIds];
+		let successCount = 0;
+		let failedMessages: string[] = [];
+
+		for (const id of targetIds) {
+			try {
+				const res = await fetch(`/api/v1/products/taxonomy/brands/${id}`, {
+					method: "DELETE",
+				});
+				if (res.ok) {
+					successCount++;
+				} else {
+					const json = await res.json();
+					failedMessages.push(json.message || `ID ${id} failed`);
+				}
+			} catch (e: any) {
+				failedMessages.push(e.message || `ID ${id} error`);
+			}
+		}
+
 		selectedIds = [];
 		isBulkDeleteModalOpen = false;
-		showToast(t("product.merk.bulkMerksDeleted", { count }));
+		await invalidate("app:master-data");
+
+		if (successCount > 0) {
+			showToast(t("product.merk.bulkMerksDeleted", { count: successCount }));
+		}
+		if (failedMessages.length > 0) {
+			showToast(`Some brands could not be deleted: ${failedMessages[0]}`, "error");
+		}
 	}
 </script>
 
@@ -309,25 +303,29 @@
 	<!-- Toast Notification Banner -->
 	{#if toastMessage}
 		<div
-			class="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 rounded-xl border border-primary/20 bg-background/95 px-4 py-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-bottom-3"
+			class="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-3 text-xs font-medium shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-bottom-3 {toastType === 'error'
+				? 'border-red-500/30 bg-red-50/95 text-red-900 dark:bg-red-950/95 dark:text-red-200'
+				: 'border-primary/20 bg-background/95 text-foreground'}"
 		>
 			<div
-				class="flex size-5 items-center justify-center rounded-full bg-primary/10 text-primary"
+				class="flex size-5 items-center justify-center rounded-full {toastType === 'error'
+					? 'bg-red-500/20 text-red-600 dark:text-red-400'
+					: 'bg-primary/10 text-primary'}"
 			>
-				<CheckIcon class="size-3" />
+				{#if toastType === "error"}
+					<AlertCircleIcon class="size-3" />
+				{:else}
+					<CheckIcon class="size-3" />
+				{/if}
 			</div>
 			<span>{toastMessage}</span>
 		</div>
 	{/if}
 
-	<!-- Header & Action Bar [Title Modul judul dan sub judul (kegunaan) - tombol create] (justify between - center) -->
-	<div
-		class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
-	>
+	<!-- Header & Action Bar -->
+	<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 		<div>
-			<h1
-				class="font-heading text-2xl font-bold tracking-tight text-foreground md:text-3xl"
-			>
+			<h1 class="font-heading text-2xl font-bold tracking-tight text-foreground md:text-3xl">
 				{t("product.merk.title")}
 			</h1>
 			<p class="text-xs sm:text-sm text-muted-foreground mt-1.5">
@@ -347,10 +345,10 @@
 		</div>
 	</div>
 
-	<!-- Search & Filters Container [search kolom (name) - width full, tombol reset] (full size) -->
+	<!-- Search & Filters Container -->
 	<div class="w-full space-y-3">
 		<div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-			<!-- Search Column (name) - width full -->
+			<!-- Search Column (name / slug) -->
 			<div class="relative flex-1">
 				<SearchIcon
 					class="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground z-10"
@@ -402,7 +400,7 @@
 		</div>
 	</div>
 
-	<!-- Merk Table Card (DataTable with Pagination min 10 & Sorting on Name and CreatedAt) -->
+	<!-- Merk / Brand Table Card -->
 	<DataTable
 		data={filteredMerks}
 		{columns}
@@ -411,7 +409,7 @@
 		perPageOptions={[10, 20, 50, 100]}
 		bind:sortKey
 		bind:sortDirection
-		emptyMessage={t("product.merk.emptyState")}
+		emptyMessage={isLoading ? t("product.merk.loading") : t("product.merk.emptyState")}
 		emptyIcon={TagIcon}
 		selectable={true}
 		bind:selectedIds
@@ -425,12 +423,12 @@
 			column: DataTableColumn<ProductMerkRecord>;
 		})}
 			{#if column.id === "merk"}
-				<!-- Merk: berisi (nama merk) -->
+				<!-- Brand Name + Avatar badge -->
 				<div class="flex items-center gap-3">
 					<div
 						class="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary font-bold text-xs"
 					>
-						{item.merk.slice(0, 2).toUpperCase()}
+						{(item.name || item.merk).slice(0, 2).toUpperCase()}
 					</div>
 					<div class="flex flex-col">
 						<button
@@ -438,18 +436,21 @@
 							class="text-left text-xs font-semibold text-foreground hover:text-primary transition-colors cursor-pointer"
 							onclick={() => openDetail(item)}
 						>
-							{item.merk}
+							{item.name || item.merk}
 						</button>
-						{#if item.origin}
-							<span class="inline-flex items-center gap-1 text-[11px] text-muted-foreground mt-0.5">
-								<GlobeIcon class="size-2.5" />
-								{item.origin}
-							</span>
-						{/if}
+						<span class="inline-flex items-center gap-1 text-[11px] text-muted-foreground mt-0.5 font-mono">
+							<LinkIcon class="size-2.5" />
+							{item.slug}
+						</span>
 					</div>
 				</div>
+			{:else if column.id === "slug"}
+				<!-- Slug badge -->
+				<span class="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground bg-muted/50 border border-border/60 px-2 py-0.5 rounded-md">
+					{item.slug}
+				</span>
 			{:else if column.id === "products"}
-				<!-- Products: (21) -->
+				<!-- Products count -->
 				<span
 					class="inline-flex items-center gap-1.5 font-semibold text-xs text-foreground bg-muted/60 px-2.5 py-1 rounded-md"
 				>
@@ -457,7 +458,7 @@
 					{item.products}
 				</span>
 			{:else if column.id === "createdAt"}
-				<!-- CreatedAt: 18/02/2026 -->
+				<!-- CreatedAt -->
 				<span
 					class="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground"
 				>
@@ -465,7 +466,7 @@
 					{item.createdAt}
 				</span>
 			{:else if column.id === "actions"}
-				<!-- Actions: More button with Dropdown menu (detail, edit, delete) -->
+				<!-- Actions: Dropdown menu -->
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger
 						class={buttonVariants({
@@ -490,9 +491,7 @@
 							onclick={() => openEdit(item)}
 							class="cursor-pointer gap-2 text-xs py-1.5"
 						>
-							<PencilIcon
-								class="size-3.5 text-muted-foreground"
-							/>
+							<PencilIcon class="size-3.5 text-muted-foreground" />
 							<span>{t("product.merk.actionEdit")}</span>
 						</DropdownMenu.Item>
 						<DropdownMenu.Separator />
@@ -510,73 +509,97 @@
 	</DataTable>
 </div>
 
-<!-- Modal 1: Create Merk -->
-<Dialog.Root bind:open={isCreateModalOpen}>
+<!-- Reusable Unified Dialog (Create & Edit) -->
+<Dialog.Root bind:open={isFormModalOpen}>
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
 			<Dialog.Title class="text-base font-bold text-foreground">
-				{t("product.merk.createMerkTitle")}
+				{modalMode === "create"
+					? t("product.merk.formDialogTitleCreate")
+					: t("product.merk.formDialogTitleEdit")}
 			</Dialog.Title>
 			<Dialog.Description class="text-xs text-muted-foreground">
-				{t("product.merk.createMerkDesc")}
+				{modalMode === "create"
+					? t("product.merk.formDialogDescCreate")
+					: t("product.merk.formDialogDescEdit")}
 			</Dialog.Description>
 		</Dialog.Header>
 
 		<form
 			onsubmit={(e) => {
 				e.preventDefault();
-				handleSaveCreate();
+				handleFormSubmit();
 			}}
 			class="space-y-4 py-2 text-xs"
 		>
+			<!-- Brand Name: String @db.VarChar(100) -->
 			<div class="space-y-1.5">
-				<Label for="create-merk-name" class="text-xs font-semibold">
+				<Label for="merk-form-name" class="text-xs font-semibold">
 					{t("product.merk.brandName")} <span class="text-red-500">*</span>
 				</Label>
 				<Input
-					id="create-merk-name"
+					id="merk-form-name"
 					type="text"
-					bind:value={formMerkName}
+					maxlength={100}
+					bind:value={formName}
 					placeholder="e.g. Apple, Sony, Nike"
 					class="h-9 text-xs"
 					required
 				/>
+				<div class="flex justify-between text-[11px] text-muted-foreground">
+					<span>Min. 2, max. 100 characters</span>
+					<span class="font-mono">{formName.length}/100</span>
+				</div>
 			</div>
 
+			<!-- Brand Slug: String @unique @db.VarChar(100) -->
 			<div class="space-y-1.5">
-				<Label for="create-merk-origin" class="text-xs font-semibold">
-					{t("product.merk.originCountry")}
+				<Label for="merk-form-slug" class="text-xs font-semibold">
+					{t("product.merk.slug")}
 				</Label>
 				<Input
-					id="create-merk-origin"
+					id="merk-form-slug"
 					type="text"
-					bind:value={formOrigin}
-					placeholder={t("product.merk.originPlaceholder")}
-					class="h-9 text-xs"
+					maxlength={100}
+					bind:value={formSlug}
+					placeholder={t("product.merk.slugPlaceholder")}
+					class="h-9 text-xs font-mono"
 				/>
+				<span class="text-[11px] text-muted-foreground">
+					{t("product.merk.slugHint")}
+				</span>
 			</div>
 
 			<Dialog.Footer class="pt-2 gap-2">
 				<Button.Root
 					type="button"
 					variant="outline"
-					onclick={() => (isCreateModalOpen = false)}
-					class="h-9 text-xs"
+					onclick={() => (isFormModalOpen = false)}
+					class="h-9 text-xs cursor-pointer"
+					disabled={isSubmitting}
 				>
 					{t("common.cancel")}
 				</Button.Root>
 				<Button.Root
 					type="submit"
-					class="h-9 text-xs bg-primary text-white hover:bg-primary/90"
+					disabled={isSubmitting}
+					class="h-9 text-xs bg-primary text-white hover:bg-primary/90 gap-1.5 cursor-pointer"
 				>
-					{t("common.save")}
+					{#if isSubmitting}
+						<Loader2Icon class="size-3.5 animate-spin" />
+					{/if}
+					<span>
+						{modalMode === "create"
+							? t("common.save")
+							: t("product.merk.saveChanges")}
+					</span>
 				</Button.Root>
 			</Dialog.Footer>
 		</form>
 	</Dialog.Content>
 </Dialog.Root>
 
-<!-- Modal 2: Detail Merk -->
+<!-- Detail Dialog -->
 <Dialog.Root bind:open={isDetailModalOpen}>
 	<Dialog.Content class="sm:max-w-md">
 		<Dialog.Header>
@@ -594,11 +617,11 @@
 					<div
 						class="flex size-12 items-center justify-center font-bold text-base text-primary bg-primary/10 border border-primary/20 rounded-xl"
 					>
-						{selectedMerk.merk.slice(0, 2).toUpperCase()}
+						{(selectedMerk.name || selectedMerk.merk).slice(0, 2).toUpperCase()}
 					</div>
 					<div>
 						<h3 class="font-heading text-sm font-bold text-foreground">
-							{selectedMerk.merk}
+							{selectedMerk.name || selectedMerk.merk}
 						</h3>
 						<p class="text-xs text-muted-foreground mt-0.5">
 							{t("product.merk.registeredProducts", { count: selectedMerk.products })}
@@ -608,9 +631,9 @@
 
 				<div class="grid grid-cols-2 gap-3">
 					<div class="p-3 rounded-lg border border-border/60 bg-card">
-						<span class="text-muted-foreground block text-[11px]">{t("product.merk.originLabel")}</span>
-						<span class="font-semibold text-foreground text-xs mt-1 block">
-							{selectedMerk.origin || "Global"}
+						<span class="text-muted-foreground block text-[11px]">{t("product.merk.slug")}</span>
+						<span class="font-mono text-foreground text-xs mt-1 block font-medium truncate">
+							{selectedMerk.slug}
 						</span>
 					</div>
 
@@ -628,7 +651,7 @@
 			<Button.Root
 				variant="outline"
 				onclick={() => (isDetailModalOpen = false)}
-				class="h-9 text-xs"
+				class="h-9 text-xs cursor-pointer"
 			>
 				{t("common.cancel")}
 			</Button.Root>
@@ -636,73 +659,7 @@
 	</Dialog.Content>
 </Dialog.Root>
 
-<!-- Modal 3: Edit Merk -->
-<Dialog.Root bind:open={isEditModalOpen}>
-	<Dialog.Content class="sm:max-w-md">
-		<Dialog.Header>
-			<Dialog.Title class="text-base font-bold text-foreground">
-				{t("product.merk.editMerkTitle")}
-			</Dialog.Title>
-			<Dialog.Description class="text-xs text-muted-foreground">
-				{t("product.merk.editMerkDesc")}
-			</Dialog.Description>
-		</Dialog.Header>
-
-		{#if selectedMerk}
-			<form
-				onsubmit={(e) => {
-					e.preventDefault();
-					handleSaveEdit();
-				}}
-				class="space-y-4 py-2 text-xs"
-			>
-				<div class="space-y-1.5">
-					<Label for="edit-merk-name" class="text-xs font-semibold">
-						{t("product.merk.brandName")} <span class="text-red-500">*</span>
-					</Label>
-					<Input
-						id="edit-merk-name"
-						type="text"
-						bind:value={formMerkName}
-						class="h-9 text-xs"
-						required
-					/>
-				</div>
-
-				<div class="space-y-1.5">
-					<Label for="edit-merk-origin" class="text-xs font-semibold">
-						{t("product.merk.originCountry")}
-					</Label>
-					<Input
-						id="edit-merk-origin"
-						type="text"
-						bind:value={formOrigin}
-						class="h-9 text-xs"
-					/>
-				</div>
-
-				<Dialog.Footer class="pt-2 gap-2">
-					<Button.Root
-						type="button"
-						variant="outline"
-						onclick={() => (isEditModalOpen = false)}
-						class="h-9 text-xs"
-					>
-						{t("common.cancel")}
-					</Button.Root>
-					<Button.Root
-						type="submit"
-						class="h-9 text-xs bg-primary text-white hover:bg-primary/90"
-					>
-						{t("common.save")}
-					</Button.Root>
-				</Dialog.Footer>
-			</form>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
-
-<!-- Modal 4: Delete Confirmation (Single & Bulk) -->
+<!-- Delete Confirmation Dialog (Single) -->
 <ConfirmDialog
 	bind:open={isDeleteModalOpen}
 	title={t("product.merk.deleteTitle")}
@@ -716,7 +673,7 @@
 		<p>
 			{t("product.merk.deleteConfirmSingleQuestion")}
 			<strong class="text-red-600 dark:text-red-400 font-bold">
-				{merkToDelete.merk}
+				{merkToDelete.name || merkToDelete.merk}
 			</strong>?
 		</p>
 		<p class="text-xs text-muted-foreground">
@@ -725,6 +682,7 @@
 	{/if}
 </ConfirmDialog>
 
+<!-- Bulk Delete Confirmation Dialog -->
 <ConfirmDialog
 	bind:open={isBulkDeleteModalOpen}
 	title={t("product.merk.deleteBulkTitle", { count: selectedIds.length })}

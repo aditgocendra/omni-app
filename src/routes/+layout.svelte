@@ -4,10 +4,17 @@
 	import { page } from "$app/state";
 	import { goto } from "$app/navigation";
 	import { authStore } from "$lib/stores/auth.svelte.js";
-	import { onMount } from "svelte";
+	import { setMasterState } from "$lib/state/master.svelte.js";
+	import { onMount, untrack } from "svelte";
 	import type { LayoutProps } from "./$types";
 
 	let { data, children }: LayoutProps = $props();
+
+	const master = setMasterState(untrack(() => data.master));
+
+	$effect(() => {
+		master.sync(data.master);
+	});
 
 	// Guard: Determine if system startup is required
 	const isSetupRequired = $derived.by(() => {
