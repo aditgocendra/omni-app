@@ -10,11 +10,19 @@
 	import {
 		DataTable,
 		ConfirmDialog,
+		CategorySelectDialog,
 		type DataTableColumn,
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
+	import { goto } from "$app/navigation";
+	import { untrack } from "svelte";
+	import { getMasterState } from "$lib/state/master.svelte.js";
 	import { cn } from "$lib/utils.js";
-	import type { ProductRecord, ProductStatus } from "$lib/types/index.js";
+	import type {
+		ProductRecord,
+		ProductStatus,
+		ProductVariant,
+	} from "$lib/types/index.js";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -31,438 +39,98 @@
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import LayersIcon from "@lucide/svelte/icons/layers";
 
-	// Initial mock dataset matching user specifications
-	let products = $state<ProductRecord[]>([
-		{
-			id: "prd-1",
-			name: "Apple iPhone 15 Pro Max",
-			sku: "APL-IP15PM",
-			image: "https://images.unsplash.com/photo-1695048133142-1a20484d2569?w=150&auto=format&fit=crop&q=80",
-			category: "Gadgets & Electronics",
-			merk: "Apple",
-			warehouse: "Warehouse A - Central Jakarta",
-			stock: 120,
-			price: 21999000,
-			status: "active",
-			createdAt: "18/02/2026",
-			variants: [
-				{
-					id: "var-1-1",
-					name: "Natural Titanium - 256GB",
-					sku: "APL-IP15PM-NT-256",
-					image: "https://images.unsplash.com/photo-1695048133142-1a20484d2569?w=150&auto=format&fit=crop&q=80",
-					stock: 45,
-					price: 21999000,
-					status: "active",
-				},
-				{
-					id: "var-1-2",
-					name: "Blue Titanium - 512GB",
-					sku: "APL-IP15PM-BL-512",
-					image: "https://images.unsplash.com/photo-1591337676887-a217a6970a8a?w=150&auto=format&fit=crop&q=80",
-					stock: 35,
-					price: 25999000,
-					status: "active",
-				},
-				{
-					id: "var-1-3",
-					name: "Black Titanium - 1TB",
-					sku: "APL-IP15PM-BK-1TB",
-					image: "https://images.unsplash.com/photo-1510557880182-3d4d3cba35a5?w=150&auto=format&fit=crop&q=80",
-					stock: 40,
-					price: 29999000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-2",
-			name: "Samsung Galaxy S24 Ultra",
-			sku: "SSG-S24U",
-			image: "https://images.unsplash.com/photo-1610945265064-0e34e5519bbf?w=150&auto=format&fit=crop&q=80",
-			category: "Gadgets & Electronics",
-			merk: "Samsung",
-			warehouse: "Warehouse B - East Surabaya",
-			stock: 85,
-			price: 20499000,
-			status: "active",
-			createdAt: "20/02/2026",
-			variants: [
-				{
-					id: "var-2-1",
-					name: "Titanium Gray - 256GB",
-					sku: "SSG-S24U-GR-256",
-					image: "https://images.unsplash.com/photo-1610945265064-0e34e5519bbf?w=150&auto=format&fit=crop&q=80",
-					stock: 30,
-					price: 20499000,
-					status: "active",
-				},
-				{
-					id: "var-2-2",
-					name: "Titanium Violet - 512GB",
-					sku: "SSG-S24U-VT-512",
-					image: "https://images.unsplash.com/photo-1580910051074-3eb694886505?w=150&auto=format&fit=crop&q=80",
-					stock: 35,
-					price: 22999000,
-					status: "active",
-				},
-				{
-					id: "var-2-3",
-					name: "Titanium Black - 512GB",
-					sku: "SSG-S24U-BK-512",
-					image: "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=150&auto=format&fit=crop&q=80",
-					stock: 20,
-					price: 22999000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-3",
-			name: "Sony WH-1000XM5 Wireless Headphones",
-			sku: "SNY-WHXM5",
-			image: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=150&auto=format&fit=crop&q=80",
-			category: "Audio & Wearables",
-			merk: "Sony",
-			warehouse: "Warehouse A - Central Jakarta",
-			stock: 64,
-			price: 5499000,
-			status: "active",
-			createdAt: "15/01/2026",
-			variants: [
-				{
-					id: "var-3-1",
-					name: "Midnight Black",
-					sku: "SNY-WHXM5-BLK",
-					image: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=150&auto=format&fit=crop&q=80",
-					stock: 34,
-					price: 5499000,
-					status: "active",
-				},
-				{
-					id: "var-3-2",
-					name: "Silver Platinum",
-					sku: "SNY-WHXM5-SLV",
-					image: "https://images.unsplash.com/photo-1484704849700-f032a568e944?w=150&auto=format&fit=crop&q=80",
-					stock: 30,
-					price: 5499000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-4",
-			name: "Nike Air Jordan 1 Retro High OG",
-			sku: "NKE-AJ1-HIGH",
-			image: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=150&auto=format&fit=crop&q=80",
-			category: "Fashion & Footwear",
-			merk: "Nike",
-			warehouse: "Warehouse C - West Bandung",
-			stock: 110,
-			price: 2899000,
-			status: "active",
-			createdAt: "10/03/2026",
-			variants: [
-				{
-					id: "var-4-1",
-					name: "Chicago Red - Size 41",
-					sku: "NKE-AJ1-CHI-41",
-					image: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=150&auto=format&fit=crop&q=80",
-					stock: 25,
-					price: 2899000,
-					status: "active",
-				},
-				{
-					id: "var-4-2",
-					name: "Chicago Red - Size 42",
-					sku: "NKE-AJ1-CHI-42",
-					image: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?w=150&auto=format&fit=crop&q=80",
-					stock: 35,
-					price: 2899000,
-					status: "active",
-				},
-				{
-					id: "var-4-3",
-					name: "Shadow Grey - Size 42",
-					sku: "NKE-AJ1-SHA-42",
-					image: "https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?w=150&auto=format&fit=crop&q=80",
-					stock: 25,
-					price: 2799000,
-					status: "active",
-				},
-				{
-					id: "var-4-4",
-					name: "Shadow Grey - Size 43",
-					sku: "NKE-AJ1-SHA-43",
-					image: "https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a?w=150&auto=format&fit=crop&q=80",
-					stock: 25,
-					price: 2799000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-5",
-			name: "Logitech MX Master 3S Wireless Mouse",
-			sku: "LOG-MXM3S",
-			image: "https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?w=150&auto=format&fit=crop&q=80",
-			category: "Computers & Accessories",
-			merk: "Logitech",
-			warehouse: "Warehouse D - Semarang Hub",
-			stock: 90,
-			price: 1549000,
-			status: "active",
-			createdAt: "22/01/2026",
-			variants: [
-				{
-					id: "var-5-1",
-					name: "Graphite Black",
-					sku: "LOG-MXM3S-GRP",
-					image: "https://images.unsplash.com/photo-1527864550417-7fd91fc51a46?w=150&auto=format&fit=crop&q=80",
-					stock: 50,
-					price: 1549000,
-					status: "active",
-				},
-				{
-					id: "var-5-2",
-					name: "Pale Gray",
-					sku: "LOG-MXM3S-PGR",
-					image: "https://images.unsplash.com/photo-1615663245857-ac93bb7c39e7?w=150&auto=format&fit=crop&q=80",
-					stock: 40,
-					price: 1549000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-6",
-			name: "Asus ROG Zephyrus G16 Gaming Laptop",
-			sku: "ASU-G16-ROG",
-			image: "https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=150&auto=format&fit=crop&q=80",
-			category: "Computers & Accessories",
-			merk: "Asus",
-			warehouse: "Warehouse A - Central Jakarta",
-			stock: 24,
-			price: 34999000,
-			status: "active",
-			createdAt: "14/02/2026",
-			variants: [
-				{
-					id: "var-6-1",
-					name: "Eclipse Gray - RTX 4070",
-					sku: "ASU-G16-RTX4070",
-					image: "https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=150&auto=format&fit=crop&q=80",
-					stock: 14,
-					price: 34999000,
-					status: "active",
-				},
-				{
-					id: "var-6-2",
-					name: "Platinum White - RTX 4080",
-					sku: "ASU-G16-RTX4080",
-					image: "https://images.unsplash.com/photo-1603302576837-37561b2e2302?w=150&auto=format&fit=crop&q=80",
-					stock: 10,
-					price: 42999000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-7",
-			name: "Xiaomi Robot Vacuum X20+",
-			sku: "XMI-VACX20",
-			image: "https://images.unsplash.com/photo-1518770660439-4636190af475?w=150&auto=format&fit=crop&q=80",
-			category: "Home Appliances",
-			merk: "Xiaomi",
-			warehouse: "Warehouse B - East Surabaya",
-			stock: 40,
-			price: 5899000,
-			status: "disable",
-			createdAt: "01/02/2026",
-			variants: [
-				{
-					id: "var-7-1",
-					name: "Standard White All-In-One",
-					sku: "XMI-VACX20-WHT",
-					image: "https://images.unsplash.com/photo-1518770660439-4636190af475?w=150&auto=format&fit=crop&q=80",
-					stock: 40,
-					price: 5899000,
-					status: "disable",
-				},
-			],
-		},
-		{
-			id: "prd-8",
-			name: "Apple MacBook Air 13 M3",
-			sku: "APL-MBA-M3",
-			image: "https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=150&auto=format&fit=crop&q=80",
-			category: "Computers & Accessories",
-			merk: "Apple",
-			warehouse: "Warehouse A - Central Jakarta",
-			stock: 75,
-			price: 19999000,
-			status: "active",
-			createdAt: "25/02/2026",
-			variants: [
-				{
-					id: "var-8-1",
-					name: "Midnight - 16GB/512GB",
-					sku: "APL-MBAM3-MID",
-					image: "https://images.unsplash.com/photo-1517336714731-489689fd1ca8?w=150&auto=format&fit=crop&q=80",
-					stock: 40,
-					price: 19999000,
-					status: "active",
-				},
-				{
-					id: "var-8-2",
-					name: "Starlight - 16GB/512GB",
-					sku: "APL-MBAM3-STA",
-					image: "https://images.unsplash.com/photo-1541807084-5c52b6b3adef?w=150&auto=format&fit=crop&q=80",
-					stock: 35,
-					price: 19999000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-9",
-			name: "Adidas Ultraboost Light Running Shoes",
-			sku: "ADS-UB-LGT",
-			image: "https://images.unsplash.com/photo-1584735935682-2f2b69dff9d2?w=150&auto=format&fit=crop&q=80",
-			category: "Fashion & Footwear",
-			merk: "Adidas",
-			warehouse: "Warehouse C - West Bandung",
-			stock: 95,
-			price: 2499000,
-			status: "active",
-			createdAt: "05/01/2026",
-			variants: [
-				{
-					id: "var-9-1",
-					name: "Core Black - Size 41",
-					sku: "ADS-UB-BLK-41",
-					image: "https://images.unsplash.com/photo-1584735935682-2f2b69dff9d2?w=150&auto=format&fit=crop&q=80",
-					stock: 30,
-					price: 2499000,
-					status: "active",
-				},
-				{
-					id: "var-9-2",
-					name: "Core Black - Size 42",
-					sku: "ADS-UB-BLK-42",
-					image: "https://images.unsplash.com/photo-1584735935682-2f2b69dff9d2?w=150&auto=format&fit=crop&q=80",
-					stock: 35,
-					price: 2499000,
-					status: "active",
-				},
-				{
-					id: "var-9-3",
-					name: "Cloud White - Size 42",
-					sku: "ADS-UB-WHT-42",
-					image: "https://images.unsplash.com/photo-1608231387042-66d1773070a5?w=150&auto=format&fit=crop&q=80",
-					stock: 30,
-					price: 2499000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-10",
-			name: "Dyson V12 Detect Slim Fluffy Cordless",
-			sku: "DYS-V12-SLM",
-			image: "https://images.unsplash.com/photo-1558317374-067fb5f30001?w=150&auto=format&fit=crop&q=80",
-			category: "Home Appliances",
-			merk: "Dyson",
-			warehouse: "Warehouse A - Central Jakarta",
-			stock: 18,
-			price: 11999000,
-			status: "active",
-			createdAt: "12/03/2026",
-			variants: [
-				{
-					id: "var-10-1",
-					name: "Yellow / Iron / Nickel",
-					sku: "DYS-V12-NIC",
-					image: "https://images.unsplash.com/photo-1558317374-067fb5f30001?w=150&auto=format&fit=crop&q=80",
-					stock: 18,
-					price: 11999000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-11",
-			name: "Sony PlayStation 5 Slim Console",
-			sku: "SNY-PS5-SLM",
-			image: "https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=150&auto=format&fit=crop&q=80",
-			category: "Gadgets & Electronics",
-			merk: "Sony",
-			warehouse: "Warehouse A - Central Jakarta",
-			stock: 50,
-			price: 7999000,
-			status: "active",
-			createdAt: "08/02/2026",
-			variants: [
-				{
-					id: "var-11-1",
-					name: "Digital Edition 1TB",
-					sku: "SNY-PS5-DIG",
-					image: "https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=150&auto=format&fit=crop&q=80",
-					stock: 20,
-					price: 7999000,
-					status: "active",
-				},
-				{
-					id: "var-11-2",
-					name: "Ultra HD Blu-ray Disc Edition",
-					sku: "SNY-PS5-DSC",
-					image: "https://images.unsplash.com/photo-1606813907291-d86efa9b94db?w=150&auto=format&fit=crop&q=80",
-					stock: 30,
-					price: 9299000,
-					status: "active",
-				},
-			],
-		},
-		{
-			id: "prd-12",
-			name: "Keychron Q1 Pro Wireless Custom Mechanical Keyboard",
-			sku: "KEY-Q1-PRO",
-			image: "https://images.unsplash.com/photo-1618384887929-16ec33fab9ef?w=150&auto=format&fit=crop&q=80",
-			category: "Computers & Accessories",
-			merk: "Keychron",
-			warehouse: "Warehouse D - Semarang Hub",
-			stock: 32,
-			price: 3199000,
-			status: "disable",
-			createdAt: "19/01/2026",
-			variants: [
-				{
-					id: "var-12-1",
-					name: "Carbon Black - Banana Switch",
-					sku: "KEY-Q1P-BAN",
-					image: "https://images.unsplash.com/photo-1618384887929-16ec33fab9ef?w=150&auto=format&fit=crop&q=80",
-					stock: 18,
-					price: 3199000,
-					status: "disable",
-				},
-				{
-					id: "var-12-2",
-					name: "Silver Grey - Red Switch",
-					sku: "KEY-Q1P-RED",
-					image: "https://images.unsplash.com/photo-1587829741301-dc798b83add3?w=150&auto=format&fit=crop&q=80",
-					stock: 14,
-					price: 3199000,
-					status: "disable",
-				},
-			],
-		},
-	]);
+	const master = getMasterState();
+	let isLoading = $state(true);
+	const backendCategories = $derived(master.categories);
+	const backendBrands = $derived(master.brands);
+	const backendWarehouses = $derived(master.activeWarehouses);
+
+	async function loadLiveProducts() {
+		try {
+			isLoading = true;
+			const params = new URLSearchParams({ limit: "100" });
+			if (selectedCategory !== "all") {
+				params.set("categoryId", selectedCategory);
+			}
+			if (selectedMerk !== "all") {
+				params.set("brandId", selectedMerk);
+			}
+			if (selectedWarehouse) {
+				params.set("warehouseId", selectedWarehouse);
+			}
+			if (searchQuery.trim()) {
+				params.set("search", searchQuery.trim());
+			}
+
+			const activeWarehouseName =
+				backendWarehouses.find((w) => w.id === selectedWarehouse)
+					?.name || "-";
+
+			const res = await fetch(`/api/v1/products?${params.toString()}`);
+			if (res.ok) {
+				const json = await res.json();
+				if (json.data?.products && Array.isArray(json.data.products)) {
+					const liveProducts: ProductRecord[] =
+						json.data.products.map((p: any) => {
+							const primaryVariant = p.variants?.[0];
+							return {
+								id: p.id,
+								name: p.name,
+								sku:
+									primaryVariant?.sku || p.slug.toUpperCase(),
+								image:
+									p.thumb ||
+									primaryVariant?.image ||
+									"https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=150&auto=format&fit=crop&q=80",
+								category: p.category?.name || "General",
+								merk: p.brand?.name || "-",
+								warehouse: activeWarehouseName,
+								stock: p.totalStock ?? 0,
+								price:
+									primaryVariant?.sellingPrice ??
+									primaryVariant?.price ??
+									0,
+								status: p.isActive ? "active" : "disable",
+								createdAt: new Date(
+									p.createdAt,
+								).toLocaleDateString("id-ID"),
+								variants:
+									p.variants?.map((v: any) => ({
+										id: v.id,
+										name: v.name,
+										sku: v.sku,
+										image: v.image || p.thumb,
+										stock: v.stockOnHand ?? 0,
+										price: v.sellingPrice ?? v.price ?? 0,
+										cost: v.costPrice ?? 0,
+										status: v.isActive
+											? "active"
+											: "disable",
+									})) ?? [],
+							};
+						});
+					products = liveProducts;
+				}
+			}
+		} catch (err) {
+			console.error("Failed to load live products:", err);
+		} finally {
+			isLoading = false;
+		}
+	}
+
+	let products = $state<ProductRecord[]>([]);
 
 	// Filter, Sort & Pagination states
+	let searchInput = $state("");
 	let searchQuery = $state("");
 	let selectedCategory = $state("all");
+	let selectedCategoryBreadcrumb = $state("");
+	let isCategoryFilterDialogOpen = $state(false);
 	let selectedMerk = $state("all");
-	let selectedWarehouse = $state("all");
+	let selectedWarehouse = $state(
+		untrack(() => master.activeWarehouses[0]?.id ?? ""),
+	);
 	let sortKey = $state<string | null>(null);
 	let sortDirection = $state<"asc" | "desc" | "none">("none");
 	let currentPage = $state(1);
@@ -478,6 +146,48 @@
 	let isEditModalOpen = $state(false);
 	let isDeleteModalOpen = $state(false);
 	let isBulkDeleteModalOpen = $state(false);
+	let isAddStockModalOpen = $state(false);
+	let isAddingStock = $state(false);
+	let addStockError = $state<string | null>(null);
+	let addStockTarget = $state<{
+		product: ProductRecord;
+		variant: ProductVariant;
+	} | null>(null);
+	let addStockWarehouseId = $state("");
+	let addStockQty = $state(1);
+	let addStockCostPrice = $state(0);
+	let addStockSellingPrice = $state(0);
+
+	interface VariantStockBatch {
+		id: string;
+		status: "ACTIVE" | "INBOUND" | "DEPLETED";
+		initialQty: number;
+		remainingQty: number;
+		costPrice: number;
+		receivedAt: string;
+		createdAt: string;
+		isCurrentFifo: boolean;
+	}
+
+	interface VariantBatchDetailResponse {
+		inventoryId: string | null;
+		warehouseId: string;
+		variantId: string;
+		warehouse: { id: string; code: string; name: string } | null;
+		stockOnHand: number;
+		stockReserved: number;
+		sellingPrice: number;
+		batches: VariantStockBatch[];
+	}
+
+	let isBatchModalOpen = $state(false);
+	let isLoadingBatches = $state(false);
+	let batchError = $state<string | null>(null);
+	let batchTarget = $state<{
+		product: ProductRecord;
+		variant: ProductVariant;
+	} | null>(null);
+	let batchDetail = $state<VariantBatchDetailResponse | null>(null);
 	let toastMessage = $state<string | null>(null);
 
 	// Edit form states
@@ -489,49 +199,29 @@
 	let formStock = $state(0);
 	let formStatus = $state<ProductStatus>("active");
 
-	// Filter options
-	const categoryOptions = [
-		"Gadgets & Electronics",
-		"Audio & Wearables",
-		"Fashion & Footwear",
-		"Computers & Accessories",
-		"Home Appliances",
-	];
-
-	const merkOptions = [
-		"Apple",
-		"Samsung",
-		"Sony",
-		"Nike",
-		"Logitech",
-		"Asus",
-		"Xiaomi",
-		"Adidas",
-		"Dyson",
-		"Keychron",
-	];
-
-	const warehouseOptions = [
-		"Warehouse A - Central Jakarta",
-		"Warehouse B - East Surabaya",
-		"Warehouse C - West Bandung",
-		"Warehouse D - Semarang Hub",
-	];
-
-	const categoryFilterItems = $derived([
-		{ value: "all", label: t("product.manage.filterCategory") },
-		...categoryOptions.map((c) => ({ value: c, label: c })),
-	]);
-
 	const merkFilterItems = $derived([
 		{ value: "all", label: t("product.manage.filterMerk") },
-		...merkOptions.map((m) => ({ value: m, label: m })),
+		...backendBrands.map((b) => ({ value: b.id, label: b.name })),
 	]);
 
-	const warehouseFilterItems = $derived([
-		{ value: "all", label: t("product.manage.filterWarehouse") },
-		...warehouseOptions.map((w) => ({ value: w, label: w })),
-	]);
+	const warehouseFilterItems = $derived(
+		backendWarehouses.map((w) => ({
+			value: w.id,
+			label: `${w.name} (${w.code})`,
+		})),
+	);
+
+	$effect(() => {
+		if (
+			backendWarehouses.length > 0 &&
+			(!selectedWarehouse ||
+				!backendWarehouses.some((w) => w.id === selectedWarehouse))
+		) {
+			selectedWarehouse = backendWarehouses[0].id;
+		} else if (backendWarehouses.length === 0) {
+			selectedWarehouse = "";
+		}
+	});
 
 	function showToast(msg: string) {
 		toastMessage = msg;
@@ -567,6 +257,7 @@
 		selectedWarehouse;
 		currentPage = 1;
 		selectedIds = [];
+		void loadLiveProducts();
 	});
 
 	// Table Columns configuration (Sorting on Name and CreatedAt)
@@ -574,6 +265,11 @@
 		{
 			id: "name",
 			header: t("product.manage.colProduct"),
+			sortable: true,
+		},
+		{
+			id: "merk",
+			header: t("product.manage.brand"),
 			sortable: true,
 		},
 		{
@@ -599,38 +295,30 @@
 		},
 	]);
 
-	// Filtered products based on search (name, sku), category, merk, warehouse
-	const filteredProducts = $derived.by(() => {
-		const q = searchQuery.trim().toLowerCase();
+	// Filtered products returned by backend query (categoryId, brandId, warehouseId, search)
+	const filteredProducts = $derived(products);
 
-		return products.filter((item) => {
-			const matchSearch =
-				!q ||
-				item.name.toLowerCase().includes(q) ||
-				item.sku.toLowerCase().includes(q);
+	function handleSearch() {
+		searchQuery = searchInput;
+	}
 
-			const matchCategory =
-				selectedCategory === "all" ||
-				item.category.toLowerCase() === selectedCategory.toLowerCase();
+	function clearSearch() {
+		searchInput = "";
+		searchQuery = "";
+	}
 
-			const matchMerk =
-				selectedMerk === "all" ||
-				item.merk.toLowerCase() === selectedMerk.toLowerCase();
-
-			const matchWarehouse =
-				selectedWarehouse === "all" ||
-				item.warehouse.toLowerCase() ===
-					selectedWarehouse.toLowerCase();
-
-			return matchSearch && matchCategory && matchMerk && matchWarehouse;
-		});
-	});
+	function clearCategoryFilter() {
+		selectedCategory = "all";
+		selectedCategoryBreadcrumb = "";
+	}
 
 	function resetFilters() {
+		searchInput = "";
 		searchQuery = "";
 		selectedCategory = "all";
+		selectedCategoryBreadcrumb = "";
 		selectedMerk = "all";
-		selectedWarehouse = "all";
+		selectedWarehouse = backendWarehouses[0]?.id ?? "";
 		sortKey = null;
 		sortDirection = "none";
 		showToast(t("product.manage.resetFiltersNotice"));
@@ -651,6 +339,124 @@
 		);
 	}
 
+	function openAddVariantStock(
+		product: ProductRecord,
+		variant: ProductVariant,
+	) {
+		addStockTarget = { product, variant };
+		addStockWarehouseId =
+			selectedWarehouse || backendWarehouses[0]?.id || "";
+		addStockQty = 1;
+		addStockCostPrice = variant.cost ?? 0;
+		addStockSellingPrice = variant.price ?? 0;
+		addStockError = null;
+		isAddStockModalOpen = true;
+	}
+
+	async function handleSubmitAddStock() {
+		if (!addStockTarget) return;
+		const qty = Number(addStockQty);
+		const costPrice = Number(addStockCostPrice);
+		const sellingPrice = Number(addStockSellingPrice);
+
+		if (
+			!addStockWarehouseId ||
+			!Number.isInteger(qty) ||
+			qty <= 0 ||
+			!Number.isFinite(costPrice) ||
+			costPrice <= 0
+		) {
+			addStockError = t("product.manage.addStockInvalid");
+			return;
+		}
+
+		isAddingStock = true;
+		addStockError = null;
+		try {
+			const res = await fetch("/api/v1/inventory/stock/batch", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					warehouseId: addStockWarehouseId,
+					variantId: addStockTarget.variant.id,
+					qty,
+					costPrice,
+					...(sellingPrice > 0 ? { sellingPrice } : {}),
+					status: "ACTIVE",
+				}),
+			});
+
+			const json = (await res.json().catch(() => null)) as {
+				message?: string;
+			} | null;
+
+			if (!res.ok) {
+				addStockError =
+					json?.message || "Failed to add stock batch. Please try again.";
+				return;
+			}
+
+			const variantLabel = `${addStockTarget.product.name} - ${addStockTarget.variant.name}`;
+			isAddStockModalOpen = false;
+			addStockTarget = null;
+			showToast(
+				t("product.manage.addStockSuccess", {
+					qty,
+					name: variantLabel,
+				}),
+			);
+			await loadLiveProducts();
+		} catch (err) {
+			console.error("Failed to add variant stock:", err);
+			addStockError = "Failed to add stock batch. Please try again.";
+		} finally {
+			isAddingStock = false;
+		}
+	}
+
+	async function openVariantBatches(
+		product: ProductRecord,
+		variant: ProductVariant,
+	) {
+		const warehouseId = selectedWarehouse || backendWarehouses[0]?.id || "";
+		batchTarget = { product, variant };
+		batchDetail = null;
+		batchError = null;
+		isBatchModalOpen = true;
+
+		if (!warehouseId) {
+			batchError = "No active warehouse selected.";
+			return;
+		}
+
+		isLoadingBatches = true;
+		try {
+			const params = new URLSearchParams({
+				warehouseId,
+				variantId: variant.id,
+			});
+			const res = await fetch(
+				`/api/v1/inventory/stock/batches?${params.toString()}`,
+			);
+			const json = (await res.json().catch(() => null)) as {
+				message?: string;
+				data?: VariantBatchDetailResponse;
+			} | null;
+
+			if (!res.ok || !json?.data) {
+				batchError =
+					json?.message || "Failed to load variant stock batches.";
+				return;
+			}
+			batchDetail = json.data;
+		} catch (err) {
+			console.error("Failed to load variant stock batches:", err);
+			batchError = "Failed to load variant stock batches.";
+		} finally {
+			isLoadingBatches = false;
+		}
+	}
+
 	function toggleRowExpanded(productId: string) {
 		if (expandedIds.includes(productId)) {
 			expandedIds = expandedIds.filter((id) => id !== productId);
@@ -666,15 +472,7 @@
 	}
 
 	function openEdit(product: ProductRecord) {
-		selectedProduct = product;
-		formName = product.name;
-		formSku = product.sku;
-		formCategory = product.category;
-		formMerk = product.merk;
-		formWarehouse = product.warehouse;
-		formStock = product.stock;
-		formStatus = product.status;
-		isEditModalOpen = true;
+		void goto(`/product/manage/edit?id=${product.id}`);
 	}
 
 	function handleSaveEdit() {
@@ -708,15 +506,39 @@
 		isDeleteModalOpen = true;
 	}
 
-	function handleConfirmDelete() {
+	async function handleConfirmDelete() {
 		if (!productToDelete) return;
+		const targetId = productToDelete.id;
 		const deletedName = productToDelete.name;
-		products = products.filter((p) => p.id !== productToDelete?.id);
-		selectedIds = selectedIds.filter((id) => id !== productToDelete?.id);
-		expandedIds = expandedIds.filter((id) => id !== productToDelete?.id);
-		showToast(t("product.manage.productDeleted", { name: deletedName }));
-		isDeleteModalOpen = false;
-		productToDelete = null;
+
+		try {
+			const res = await fetch(`/api/v1/products/${targetId}`, {
+				method: "DELETE",
+			});
+			const json = (await res.json().catch(() => ({}))) as {
+				success?: boolean;
+				message?: string;
+			};
+
+			if (!res.ok || json.success === false) {
+				throw new Error(json.message || "Failed to delete product");
+			}
+
+			products = products.filter((p) => p.id !== targetId);
+			selectedIds = selectedIds.filter((id) => id !== targetId);
+			expandedIds = expandedIds.filter((id) => id !== targetId);
+			showToast(
+				t("product.manage.productDeleted", { name: deletedName }),
+			);
+			isDeleteModalOpen = false;
+			productToDelete = null;
+			await loadLiveProducts();
+		} catch (err: unknown) {
+			const msg =
+				err instanceof Error ? err.message : "Failed to delete product";
+			showToast(msg);
+			isDeleteModalOpen = false;
+		}
 	}
 
 	function handleOpenBulkDelete(ids?: (string | number)[]) {
@@ -725,13 +547,50 @@
 		isBulkDeleteModalOpen = true;
 	}
 
-	function handleConfirmBulkDelete() {
-		const count = selectedIds.length;
-		products = products.filter((p) => !selectedIds.includes(p.id));
-		expandedIds = expandedIds.filter((id) => !selectedIds.includes(id));
+	async function handleConfirmBulkDelete() {
+		const targetIds = [...selectedIds];
+		let successCount = 0;
+		let firstError = "";
+
+		for (const id of targetIds) {
+			try {
+				const res = await fetch(`/api/v1/products/${id}`, {
+					method: "DELETE",
+				});
+				if (res.ok) {
+					successCount++;
+				} else {
+					const json = (await res.json().catch(() => ({}))) as {
+						message?: string;
+					};
+					if (!firstError) {
+						firstError = json.message || "Failed to delete product";
+					}
+				}
+			} catch (err: unknown) {
+				if (!firstError) {
+					firstError =
+						err instanceof Error
+							? err.message
+							: "Failed to delete product";
+				}
+			}
+		}
+
+		expandedIds = expandedIds.filter((id) => !targetIds.includes(id));
 		selectedIds = [];
 		isBulkDeleteModalOpen = false;
-		showToast(t("product.manage.bulkProductsDeleted", { count }));
+		await loadLiveProducts();
+
+		if (successCount > 0) {
+			showToast(
+				t("product.manage.bulkProductsDeleted", {
+					count: successCount,
+				}),
+			);
+		} else if (firstError) {
+			showToast(firstError);
+		}
 	}
 </script>
 
@@ -788,51 +647,77 @@
 	<div class="w-full space-y-3">
 		<div class="flex flex-col gap-3 lg:flex-row lg:items-center">
 			<!-- Search Column (name, sku) - full width -->
-			<div class="relative flex-1">
-				<SearchIcon
-					class="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground z-10"
-				/>
-				<Input
-					type="text"
-					role="searchbox"
-					bind:value={searchQuery}
-					placeholder={t("product.manage.searchPlaceholder")}
-					class="h-10 w-full rounded-lg border border-border/80 bg-white dark:bg-card pl-10 pr-9 text-xs sm:text-sm text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:outline-hidden focus:ring-1 focus:ring-primary focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary shadow-xs transition-all [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
-				/>
-				{#if searchQuery}
+			<form
+				onsubmit={(e) => {
+					e.preventDefault();
+					handleSearch();
+				}}
+				class="flex flex-1 items-center gap-2"
+			>
+				<div class="relative flex-1">
+					<SearchIcon
+						class="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground z-10"
+					/>
+					<Input
+						type="text"
+						role="searchbox"
+						bind:value={searchInput}
+						placeholder={t("product.manage.searchPlaceholder")}
+						class="h-10 w-full rounded-lg border border-border/80 bg-white dark:bg-card pl-10 pr-9 text-xs sm:text-sm text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:outline-hidden focus:ring-1 focus:ring-primary focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary shadow-xs transition-all [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
+					/>
+					{#if searchInput || searchQuery}
+						<button
+							type="button"
+							onclick={clearSearch}
+							class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+							aria-label="Clear search"
+						>
+							<XIcon class="size-4" />
+						</button>
+					{/if}
+				</div>
+				<Button.Root
+					type="submit"
+					class="h-10 shrink-0 gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white shadow-xs hover:bg-primary/90 transition-all cursor-pointer"
+				>
+					<SearchIcon class="size-3.5" />
+					<span>{t("product.manage.searchBtn")}</span>
+				</Button.Root>
+			</form>
+
+			<!-- Filter by Category (CategorySelectDialog) -->
+			<div class="relative w-full sm:w-56">
+				<button
+					type="button"
+					onclick={() => (isCategoryFilterDialogOpen = true)}
+					class="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-border bg-white dark:bg-card px-3 text-left text-xs font-medium text-foreground shadow-xs cursor-pointer hover:border-primary/50 hover:bg-slate-50 dark:hover:bg-muted/60 transition-colors"
+				>
+					<span
+						class={cn(
+							"truncate",
+							selectedCategory === "all" &&
+								"text-muted-foreground",
+						)}
+					>
+						{selectedCategoryBreadcrumb ||
+							t("product.manage.filterCategory")}
+					</span>
+					{#if selectedCategory === "all"}
+						<ChevronRightIcon
+							class="size-3.5 shrink-0 text-muted-foreground"
+						/>
+					{/if}
+				</button>
+				{#if selectedCategory !== "all"}
 					<button
 						type="button"
-						onclick={() => (searchQuery = "")}
-						class="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-						aria-label="Clear search"
+						onclick={clearCategoryFilter}
+						class="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+						aria-label="Clear category filter"
 					>
-						<XIcon class="size-4" />
+						<XIcon class="size-3.5" />
 					</button>
 				{/if}
-			</div>
-
-			<!-- Filter by Category -->
-			<div class="w-full sm:w-52">
-				<Select.Root
-					type="single"
-					bind:value={selectedCategory}
-					items={categoryFilterItems}
-				>
-					<Select.Trigger
-						class="h-10 w-full rounded-lg border border-border bg-white dark:bg-card px-3 text-xs font-medium text-foreground shadow-xs cursor-pointer hover:border-primary/50 hover:bg-slate-50 dark:hover:bg-muted/60 transition-colors"
-					>
-						<Select.Value
-							placeholder={t("product.manage.filterCategory")}
-						/>
-					</Select.Trigger>
-					<Select.Content>
-						{#each categoryFilterItems as opt}
-							<Select.Item value={opt.value} label={opt.label}>
-								{opt.label}
-							</Select.Item>
-						{/each}
-					</Select.Content>
-				</Select.Root>
 			</div>
 
 			<!-- Filter by Merk -->
@@ -915,6 +800,7 @@
 	<DataTable
 		data={filteredProducts}
 		{columns}
+		loading={isLoading}
 		bind:page={currentPage}
 		bind:perPage={pageSize}
 		perPageOptions={[10, 20, 50, 100]}
@@ -993,11 +879,6 @@
 							<span class="text-[10px] text-muted-foreground/60"
 								>•</span
 							>
-							<span
-								class="text-[11px] text-muted-foreground font-medium"
-							>
-								{item.merk}
-							</span>
 							{#if item.variants && item.variants.length > 0}
 								<span
 									class="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
@@ -1011,6 +892,12 @@
 						</div>
 					</div>
 				</div>
+			{:else if column.id === "merk"}
+				<span
+					class="inline-flex items-center rounded-md bg-muted/60 px-2.5 py-1 text-xs font-medium text-foreground"
+				>
+					{item.merk || "-"}
+				</span>
 			{:else if column.id === "stock"}
 				<!-- Stok: e.g. 100 -->
 				<span
@@ -1114,10 +1001,16 @@
 										{t("product.manage.variant")}
 									</th>
 									<th class="py-2.5 px-4 text-right">
+										{t("product.manage.variantCost")}
+									</th>
+									<th class="py-2.5 px-4 text-right">
 										{t("product.manage.variantPrice")}
 									</th>
-									<th class="py-2.5 px-4 text-center">
+									<th class="py-2.5 px-4 text-right">
 										{t("product.manage.variantStock")}
+									</th>
+									<th class="py-2.5 px-4 text-right">
+										{t("product.manage.colActions")}
 									</th>
 								</tr>
 							</thead>
@@ -1160,19 +1053,80 @@
 												</div>
 											</div>
 										</td>
+										<!-- Cost: modal idr -->
+										<td
+											class="py-2.5 px-4 text-right text-muted-foreground"
+										>
+											{formatRupiah(variant.cost)}
+										</td>
 										<!-- Price: harga idr -->
 										<td
-											class="py-2.5 px-4 text-right font-medium font-mono text-foreground"
+											class="py-2.5 px-4 text-right text-muted-foreground"
 										>
 											{formatRupiah(variant.price)}
 										</td>
 										<!-- Stock: 20 -->
-										<td class="py-2.5 px-4 text-center">
-											<span
-												class="inline-flex items-center rounded-md bg-muted px-2.5 py-0.5 font-mono text-xs font-semibold text-foreground"
+										<td class="py-2.5 px-4 text-right">
+											<button
+												type="button"
+												onclick={() =>
+													openVariantBatches(
+														item,
+														variant,
+													)}
+												class="inline-flex items-center gap-1 rounded-md bg-muted px-2.5 py-0.5 font-mono text-xs font-semibold text-foreground hover:bg-primary/10 hover:text-primary transition-colors cursor-pointer"
+												title={t(
+													"product.manage.viewBatches",
+												)}
 											>
-												{variant.stock}
-											</span>
+												<span>{variant.stock}</span>
+												<LayersIcon
+													class="size-3 opacity-60"
+												/>
+											</button>
+										</td>
+										<!-- Action: View Batches & Add Stock -->
+										<td class="py-2.5 px-4 text-right">
+											<div
+												class="inline-flex items-center justify-end gap-1.5"
+											>
+												<Button.Root
+													type="button"
+													variant="outline"
+													size="sm"
+													onclick={() =>
+														openVariantBatches(
+															item,
+															variant,
+														)}
+													class="h-7 gap-1 rounded-md px-2.5 text-[11px] font-medium hover:border-primary/50 hover:text-primary cursor-pointer"
+												>
+													<LayersIcon class="size-3" />
+													<span>
+														{t(
+															"product.manage.viewBatches",
+														)}
+													</span>
+												</Button.Root>
+												<Button.Root
+													type="button"
+													variant="outline"
+													size="sm"
+													onclick={() =>
+														openAddVariantStock(
+															item,
+															variant,
+														)}
+													class="h-7 gap-1 rounded-md px-2.5 text-[11px] font-medium hover:border-primary/50 hover:text-primary cursor-pointer"
+												>
+													<PlusIcon class="size-3" />
+													<span>
+														{t(
+															"product.manage.addVariantStock",
+														)}
+													</span>
+												</Button.Root>
+											</div>
 										</td>
 									</tr>
 								{/each}
@@ -1331,6 +1285,11 @@
 										>
 										<th class="py-2.5 px-3 text-right"
 											>{t(
+												"product.manage.variantCost",
+											)}</th
+										>
+										<th class="py-2.5 px-3 text-right"
+											>{t(
 												"product.manage.variantPrice",
 											)}</th
 										>
@@ -1369,6 +1328,11 @@
 														>
 													</div>
 												</div>
+											</td>
+											<td
+												class="py-2 px-3 text-right font-medium font-mono text-muted-foreground"
+											>
+												{formatRupiah(v.cost)}
 											</td>
 											<td
 												class="py-2 px-3 text-right font-medium font-mono"
@@ -1479,8 +1443,8 @@
 							bind:value={formCategory}
 							class="h-9 w-full rounded-md border border-border bg-background px-3 text-xs"
 						>
-							{#each categoryOptions as cat}
-								<option value={cat}>{cat}</option>
+							{#each backendCategories as cat}
+								<option value={cat.name}>{cat.name}</option>
 							{/each}
 						</select>
 					</div>
@@ -1493,8 +1457,8 @@
 							bind:value={formMerk}
 							class="h-9 w-full rounded-md border border-border bg-background px-3 text-xs"
 						>
-							{#each merkOptions as mrk}
-								<option value={mrk}>{mrk}</option>
+							{#each backendBrands as mrk}
+								<option value={mrk.name}>{mrk.name}</option>
 							{/each}
 						</select>
 					</div>
@@ -1508,8 +1472,8 @@
 						bind:value={formWarehouse}
 						class="h-9 w-full rounded-md border border-border bg-background px-3 text-xs"
 					>
-						{#each warehouseOptions as wh}
-							<option value={wh}>{wh}</option>
+						{#each backendWarehouses as wh}
+							<option value={wh.name}>{wh.name}</option>
 						{/each}
 					</select>
 				</div>
@@ -1595,3 +1559,374 @@
 		{t("product.manage.deleteConfirmBulkWarn")}
 	</p>
 </ConfirmDialog>
+
+<!-- Category Filter Select Dialog -->
+<CategorySelectDialog
+	bind:open={isCategoryFilterDialogOpen}
+	value={selectedCategoryBreadcrumb}
+	categories={master.categoryTree}
+	title={t("product.manage.filterCategory")}
+	onSelect={(selectedBreadcrumb, selectedNode) => {
+		selectedCategoryBreadcrumb = selectedBreadcrumb;
+		selectedCategory = selectedNode?.id ?? "all";
+	}}
+/>
+
+<!-- Add Variant Stock Dialog -->
+<Dialog.Root bind:open={isAddStockModalOpen}>
+	<Dialog.Content class="sm:max-w-md rounded-xl">
+		<Dialog.Header>
+			<Dialog.Title class="font-heading text-base font-bold text-foreground">
+				{t("product.manage.addStockTitle")}
+			</Dialog.Title>
+			<Dialog.Description class="text-xs text-muted-foreground">
+				{t("product.manage.addStockDesc")}
+			</Dialog.Description>
+		</Dialog.Header>
+
+		{#if addStockTarget}
+			<form
+				onsubmit={(e) => {
+					e.preventDefault();
+					void handleSubmitAddStock();
+				}}
+				class="space-y-4 py-2 text-xs"
+			>
+				<div
+					class="flex items-center gap-3 rounded-lg border border-border/70 bg-muted/30 p-3"
+				>
+					<img
+						src={addStockTarget.variant.image ||
+							addStockTarget.product.image}
+						alt={addStockTarget.variant.name}
+						class="size-11 shrink-0 rounded-md border border-border object-cover"
+					/>
+					<div class="min-w-0 flex-1">
+						<p class="truncate font-semibold text-foreground">
+							{addStockTarget.product.name}
+						</p>
+						<p class="truncate text-muted-foreground">
+							{addStockTarget.variant.name} ·{" "}
+							<span class="font-mono">
+								{addStockTarget.variant.sku}
+							</span>
+						</p>
+					</div>
+				</div>
+
+				<div class="space-y-1.5">
+					<Label class="text-xs font-semibold">
+						{t("product.manage.addStockWarehouse")}
+					</Label>
+					<select
+						bind:value={addStockWarehouseId}
+						class="h-9 w-full rounded-md border border-border bg-background px-3 text-xs"
+						required
+					>
+						{#each backendWarehouses as wh}
+							<option value={wh.id}>
+								{wh.name} ({wh.code})
+							</option>
+						{/each}
+					</select>
+				</div>
+
+				<div class="space-y-1.5">
+					<Label class="text-xs font-semibold">
+						{t("product.manage.addStockQty")}
+					</Label>
+					<Input
+						type="number"
+						min={1}
+						step={1}
+						bind:value={addStockQty}
+						class="h-9 text-xs font-mono"
+						required
+					/>
+				</div>
+
+				<div class="grid grid-cols-2 gap-3">
+					<div class="space-y-1.5">
+						<Label class="text-xs font-semibold">
+							{t("product.manage.addStockCost")}
+						</Label>
+						<Input
+							type="number"
+							min={1}
+							step="any"
+							bind:value={addStockCostPrice}
+							class="h-9 text-xs font-mono"
+							required
+						/>
+					</div>
+					<div class="space-y-1.5">
+						<Label class="text-xs font-semibold">
+							{t("product.manage.addStockSellingPrice")}
+						</Label>
+						<Input
+							type="number"
+							min={0}
+							step="any"
+							bind:value={addStockSellingPrice}
+							class="h-9 text-xs font-mono"
+						/>
+					</div>
+				</div>
+
+				{#if addStockError}
+					<div
+						class="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+					>
+						{addStockError}
+					</div>
+				{/if}
+
+				<Dialog.Footer class="pt-2 flex justify-end gap-2">
+					<Button.Root
+						type="button"
+						variant="outline"
+						onclick={() => (isAddStockModalOpen = false)}
+						class="h-9 px-4 text-xs font-medium cursor-pointer"
+					>
+						{t("common.cancel")}
+					</Button.Root>
+					<Button.Root
+						type="submit"
+						disabled={isAddingStock}
+						class="h-9 gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white shadow-xs hover:bg-primary/90 cursor-pointer"
+					>
+						<PlusIcon class="size-3.5" />
+						<span>
+							{isAddingStock
+								? t("product.manage.addStockSubmitting")
+								: t("product.manage.addStockSubmit")}
+						</span>
+					</Button.Root>
+				</Dialog.Footer>
+			</form>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
+
+<!-- Variant Stock Batches Detail Dialog -->
+<Dialog.Root bind:open={isBatchModalOpen}>
+	<Dialog.Content class="sm:max-w-2xl rounded-xl">
+		<Dialog.Header>
+			<Dialog.Title class="font-heading text-base font-bold text-foreground">
+				{t("product.manage.batchDetailTitle")}
+			</Dialog.Title>
+			<Dialog.Description class="text-xs text-muted-foreground">
+				{t("product.manage.batchDetailDesc")}
+			</Dialog.Description>
+		</Dialog.Header>
+
+		{#if batchTarget}
+			<div class="space-y-4 py-2 text-xs">
+				<div
+					class="flex items-center gap-3 rounded-lg border border-border/70 bg-muted/30 p-3"
+				>
+					<img
+						src={batchTarget.variant.image ||
+							batchTarget.product.image}
+						alt={batchTarget.variant.name}
+						class="size-11 shrink-0 rounded-md border border-border object-cover"
+					/>
+					<div class="min-w-0 flex-1">
+						<p class="truncate font-semibold text-foreground">
+							{batchTarget.product.name}
+						</p>
+						<p class="truncate text-muted-foreground">
+							{batchTarget.variant.name} ·{" "}
+							<span class="font-mono">
+								{batchTarget.variant.sku}
+							</span>
+						</p>
+					</div>
+					<div class="text-right">
+						<span class="text-[11px] text-muted-foreground block">
+							{t("product.manage.warehouse")}
+						</span>
+						<span class="font-semibold text-foreground">
+							{batchDetail?.warehouse
+								? `${batchDetail.warehouse.name} (${batchDetail.warehouse.code})`
+								: backendWarehouses.find(
+										(w) => w.id === selectedWarehouse,
+									)?.name || "-"}
+						</span>
+					</div>
+				</div>
+
+				{#if isLoadingBatches}
+					<div
+						class="flex items-center justify-center gap-2 py-8 text-muted-foreground"
+					>
+						<div
+							class="size-5 rounded-full border-2 border-primary border-t-transparent animate-spin"
+						></div>
+						<span>Loading batches...</span>
+					</div>
+				{:else if batchError}
+					<div
+						class="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+					>
+						{batchError}
+					</div>
+				{:else if batchDetail}
+					<div class="grid grid-cols-3 gap-2.5">
+						<div class="rounded-lg border border-border/70 bg-card p-3">
+							<span class="text-[11px] text-muted-foreground block">
+								{t("product.manage.variantStock")}
+							</span>
+							<span class="font-mono text-sm font-bold text-foreground">
+								{batchDetail.stockOnHand}
+							</span>
+						</div>
+						<div class="rounded-lg border border-border/70 bg-card p-3">
+							<span class="text-[11px] text-muted-foreground block">
+								{t("product.manage.batchReserved")}
+							</span>
+							<span class="font-mono text-sm font-bold text-foreground">
+								{batchDetail.stockReserved}
+							</span>
+						</div>
+						<div class="rounded-lg border border-border/70 bg-card p-3">
+							<span class="text-[11px] text-muted-foreground block">
+								{t("product.manage.variantPrice")}
+							</span>
+							<span class="font-mono text-sm font-bold text-foreground">
+								{formatRupiah(batchDetail.sellingPrice)}
+							</span>
+						</div>
+					</div>
+
+					{#if batchDetail.batches.length === 0}
+						<p
+							class="py-6 text-center text-xs text-muted-foreground italic"
+						>
+							{t("product.manage.noBatchesFound")}
+						</p>
+					{:else}
+						<div
+							class="overflow-x-auto rounded-lg border border-border/80 max-h-72"
+						>
+							<table class="w-full text-xs">
+								<thead>
+									<tr
+										class="border-b border-border/70 bg-muted/40 text-[11px] font-semibold text-muted-foreground uppercase"
+									>
+										<th class="py-2 px-3 text-left">
+											{t("product.manage.batchId")}
+										</th>
+										<th class="py-2 px-3 text-left">
+											{t("product.manage.batchStatus")}
+										</th>
+										<th class="py-2 px-3 text-right">
+											{t("product.manage.batchQty")}
+										</th>
+										<th class="py-2 px-3 text-right">
+											{t("product.manage.batchCostPrice")}
+										</th>
+										<th class="py-2 px-3 text-right">
+											{t("product.manage.batchReceivedAt")}
+										</th>
+									</tr>
+								</thead>
+								<tbody class="divide-y divide-border/50">
+									{#each batchDetail.batches as batch}
+										<tr
+											class={cn(
+												"transition-colors",
+												batch.isCurrentFifo
+													? "bg-primary/5"
+													: "hover:bg-muted/30",
+											)}
+										>
+											<td class="py-2 px-3">
+												<div class="flex items-center gap-1.5">
+													<span
+														class="font-mono text-[11px] text-foreground"
+													>
+														{batch.id.slice(0, 8)}
+													</span>
+													{#if batch.isCurrentFifo}
+														<span
+															class="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400"
+														>
+															{t(
+																"product.manage.batchCurrentFifo",
+															)}
+														</span>
+													{/if}
+												</div>
+											</td>
+											<td class="py-2 px-3">
+												<span
+													class={cn(
+														"inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold",
+														batch.status === "ACTIVE"
+															? "bg-blue-500/15 text-blue-700 dark:text-blue-400"
+															: batch.status ===
+																  "INBOUND"
+																? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+																: "bg-muted text-muted-foreground",
+													)}
+												>
+													{batch.status}
+												</span>
+											</td>
+											<td
+												class="py-2 px-3 text-right font-mono font-semibold text-foreground"
+											>
+												{batch.remainingQty} / {batch.initialQty}
+											</td>
+											<td
+												class="py-2 px-3 text-right font-mono text-muted-foreground"
+											>
+												{formatRupiah(batch.costPrice)}
+											</td>
+											<td
+												class="py-2 px-3 text-right text-[11px] text-muted-foreground"
+											>
+												{new Date(
+													batch.receivedAt,
+												).toLocaleString("id-ID")}
+											</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+				{/if}
+
+				<Dialog.Footer class="pt-2 flex justify-between sm:justify-end gap-2">
+					<Button.Root
+						type="button"
+						variant="outline"
+						onclick={() => (isBatchModalOpen = false)}
+						class="h-9 px-4 text-xs font-medium cursor-pointer"
+					>
+						{t("common.close")}
+					</Button.Root>
+					<Button.Root
+						type="button"
+						onclick={() => {
+							const target = batchTarget;
+							isBatchModalOpen = false;
+							if (target) {
+								openAddVariantStock(
+									target.product,
+									target.variant,
+								);
+							}
+						}}
+						class="h-9 gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white shadow-xs hover:bg-primary/90 cursor-pointer"
+					>
+						<PlusIcon class="size-3.5" />
+						<span>{t("product.manage.addVariantStock")}</span>
+					</Button.Root>
+				</Dialog.Footer>
+			</div>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>

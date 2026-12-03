@@ -23,6 +23,7 @@
 		open?: boolean;
 		value?: string;
 		title?: string;
+		categories?: CategoryNode[];
 		class?: string;
 		onSelect?: (breadcrumb: string, selectedNode?: CategoryNode) => void;
 		onCancel?: () => void;
@@ -32,10 +33,13 @@
 		open = $bindable(false),
 		value = "",
 		title,
+		categories: customCategories,
 		class: className,
 		onSelect,
 		onCancel,
 	}: Props = $props();
+
+	const sourceCategories = $derived(customCategories ?? nestedCategories);
 
 	// Effective dialog title (English first)
 	const effectiveTitle = $derived(
@@ -56,7 +60,7 @@
 
 	// All flattened categories for fast search (reactive to current locale)
 	const allFlattened = $derived(
-		getAllFlattenedCategories(nestedCategories, [], i18n.locale),
+		getAllFlattenedCategories(sourceCategories, [], i18n.locale),
 	);
 
 	// Filtered categories based on search input
@@ -91,7 +95,7 @@
 	const activeColumns = $derived.by(() => {
 		const cols: { level: number; items: CategoryNode[] }[] = [];
 		// Level 0
-		cols.push({ level: 0, items: nestedCategories });
+		cols.push({ level: 0, items: sourceCategories });
 
 		// Subsequent levels
 		for (let i = 0; i < selectedPath.length; i++) {
@@ -115,22 +119,32 @@
 		if (open) {
 			searchQuery = "";
 			if (value && value.trim()) {
-				const resolved = resolvePathFromBreadcrumb(
-					value,
-					nestedCategories,
-				);
-				if (resolved.length > 0) {
-					selectedPath = resolved;
+				const trimmedVal = value.trim();
+				// Check if value matches by ID directly in flattened list
+				const directMatch = allFlattened.find((f) => f.node.id === trimmedVal);
+				if (directMatch) {
+					selectedPath = [...directMatch.path];
 				} else {
-					// Fallback: check if matches top level directly
-					const trimmed = value.trim().toLowerCase();
-					const top = nestedCategories.find(
-						(c) =>
-							c.name.toLowerCase() === trimmed ||
-							(c.nameId && c.nameId.toLowerCase() === trimmed),
+					const resolved = resolvePathFromBreadcrumb(
+						trimmedVal,
+						sourceCategories,
 					);
-					selectedPath = top ? [top] : [];
+					if (resolved.length > 0) {
+						selectedPath = resolved;
+					} else {
+						// Fallback: check if matches top level directly
+						const lowerVal = trimmedVal.toLowerCase();
+						const top = sourceCategories.find(
+							(c) =>
+								c.id === trimmedVal ||
+								c.name.toLowerCase() === lowerVal ||
+								(c.nameId && c.nameId.toLowerCase() === lowerVal),
+						);
+						selectedPath = top ? [top] : [];
+					}
 				}
+			} else {
+				selectedPath = [];
 			}
 			// Update scroll buttons
 			setTimeout(() => {

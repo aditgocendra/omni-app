@@ -44,6 +44,17 @@ export interface WarehouseRecord {
 	manager: string;
 	createdAt: string;
 	location?: string;
+	code?: string;
+	name?: string;
+	userId?: string | null;
+	address?: string | null;
+	isActive?: boolean;
+	user?: {
+		id: string;
+		username: string;
+		fullName?: string | null;
+		email: string;
+	} | null;
 }
 
 export type TransferStatus = "Success" | "Pending" | "Cancelled";
@@ -94,6 +105,7 @@ export interface ProductVariant {
 	image?: string;
 	stock: number;
 	price?: number;
+	cost?: number;
 	status?: ProductStatus;
 	attributes?: Record<string, string>;
 	weight?: number;
@@ -125,7 +137,10 @@ export interface ProductRecord {
 export interface ProductCategoryRecord {
 	id: string;
 	code: string; // 3 uppercase letters, e.g. "ELC"
+	name: string;
 	category: string;
+	parentId?: string | null;
+	parent?: { id: string; code: string; name: string } | null;
 	products: number;
 	createdAt: string;
 	description?: string;
@@ -133,6 +148,8 @@ export interface ProductCategoryRecord {
 
 export interface ProductMerkRecord {
 	id: string;
+	name: string;
+	slug: string;
 	merk: string;
 	products: number;
 	createdAt: string;
