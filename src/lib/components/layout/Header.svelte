@@ -43,6 +43,27 @@
 		}
 
 		if (currentPath.startsWith("/inventory")) {
+			if (currentPath.startsWith("/inventory/stock-opname/create")) {
+				return [
+					{ label: t("nav.inventory"), href: "/inventory/warehouse" },
+					{ label: t("nav.stockOpname"), href: "/inventory/stock-opname" },
+					{ label: t("warehouse.opname.form.createTitle") },
+				];
+			}
+			if (currentPath.startsWith("/inventory/stock-opname/") && currentPath.endsWith("/edit")) {
+				return [
+					{ label: t("nav.inventory"), href: "/inventory/warehouse" },
+					{ label: t("nav.stockOpname"), href: "/inventory/stock-opname" },
+					{ label: t("warehouse.opname.form.editTitle") },
+				];
+			}
+			if (currentPath.startsWith("/inventory/stock-opname/")) {
+				return [
+					{ label: t("nav.inventory"), href: "/inventory/warehouse" },
+					{ label: t("nav.stockOpname"), href: "/inventory/stock-opname" },
+					{ label: t("warehouse.opname.detailPage.title") },
+				];
+			}
 			let subPage = t("nav.warehouse");
 			if (currentPath.startsWith("/inventory/stock-transfer")) {
 				subPage = t("nav.stockTransfer");
