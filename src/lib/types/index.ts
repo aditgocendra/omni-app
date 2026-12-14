@@ -57,7 +57,14 @@ export interface WarehouseRecord {
 	} | null;
 }
 
-export type TransferStatus = "Success" | "Pending" | "Cancelled";
+export type TransferStatus =
+	| "DRAFT"
+	| "REQUESTED"
+	| "APPROVED"
+	| "IN_TRANSIT"
+	| "COMPLETED"
+	| "REJECTED"
+	| "CANCELLED";
 
 export interface StockTransferRecord {
 	id: string;

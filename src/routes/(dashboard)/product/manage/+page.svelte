@@ -182,6 +182,7 @@
 
 	let isBatchModalOpen = $state(false);
 	let isLoadingBatches = $state(false);
+	let isActivatingInbound = $state(false);
 	let batchError = $state<string | null>(null);
 	let batchTarget = $state<{
 		product: ProductRecord;
@@ -454,6 +455,41 @@
 			batchError = "Failed to load variant stock batches.";
 		} finally {
 			isLoadingBatches = false;
+		}
+	}
+
+	async function handleActivateInbound() {
+		if (!batchDetail?.inventoryId || !batchTarget) return;
+		isActivatingInbound = true;
+		batchError = null;
+		try {
+			const res = await fetch("/api/v1/inventory/stock/activate-inbound", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					inventoryId: batchDetail.inventoryId,
+				}),
+			});
+			const json = (await res.json().catch(() => null)) as {
+				message?: string;
+			} | null;
+
+			if (!res.ok) {
+				batchError =
+					json?.message || "Failed to activate inbound batch.";
+				return;
+			}
+
+			showToast("Inbound stock batch activated!");
+			await Promise.all([
+				openVariantBatches(batchTarget.product, batchTarget.variant),
+				loadLiveProducts(),
+			]);
+		} catch (err) {
+			console.error("Failed to activate inbound batch:", err);
+			batchError = "Failed to activate inbound batch.";
+		} finally {
+			isActivatingInbound = false;
 		}
 	}
 
@@ -1908,6 +1944,22 @@
 					>
 						{t("common.close")}
 					</Button.Root>
+					{#if batchDetail?.inventoryId && batchDetail.batches.some((b) => b.status === "INBOUND" && b.remainingQty > 0)}
+						<Button.Root
+							type="button"
+							variant="secondary"
+							disabled={isActivatingInbound}
+							onclick={() => void handleActivateInbound()}
+							class="h-9 gap-1.5 rounded-lg px-4 text-xs font-semibold cursor-pointer"
+						>
+							<CheckIcon class="size-3.5" />
+							<span>
+								{isActivatingInbound
+									? "Activating..."
+									: "Activate Inbound"}
+							</span>
+						</Button.Root>
+					{/if}
 					<Button.Root
 						type="button"
 						onclick={() => {

@@ -2,15 +2,22 @@
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
 	import * as Button from "$lib/components/ui/button/index.js";
 	import { buttonVariants } from "$lib/components/ui/button/index.js";
+	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import * as Select from "$lib/components/ui/select/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
+	import { Label } from "$lib/components/ui/label/index.js";
+	import { Textarea } from "$lib/components/ui/textarea/index.js";
 	import {
 		DataTable,
 		ConfirmDialog,
 		type DataTableColumn,
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
-	import type { StockTransferRecord } from "$lib/types/index.js";
+	import { getMasterState } from "$lib/state/master.svelte.js";
+	import type {
+		StockTransferRecord,
+		TransferStatus,
+	} from "$lib/types/index.js";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -26,22 +33,81 @@
 	import PackageIcon from "@lucide/svelte/icons/package";
 	import { onMount } from "svelte";
 
+	interface RawTransferItem {
+		id: string;
+		variantId: string;
+		requestedQty: number | null;
+		shippedQty: number | null;
+		variant?: {
+			id: string;
+			sku: string;
+			name: string;
+			image?: string | null;
+			stockOnHand?: number;
+			product?: {
+				id: string;
+				name: string;
+				thumb?: string | null;
+			} | null;
+		} | null;
+	}
+
+	interface RawTransferRecord {
+		id: string;
+		code: string;
+		status: string;
+		fromWarehouseId: string | null;
+		toWarehouseId: string;
+		notes: string | null;
+		createdAt: string;
+		fromWarehouse?: { id: string; code: string; name: string } | null;
+		toWarehouse?: { id: string; code: string; name: string } | null;
+		items?: RawTransferItem[];
+	}
+
+	let rawTransfersById = $state<Record<string, RawTransferRecord>>({});
+
 	async function loadLiveTransfers() {
 		try {
 			const res = await fetch("/api/v1/inventory/transfers?limit=50");
 			if (res.ok) {
-				const json = await res.json();
-				if (json.data?.transfers && Array.isArray(json.data.transfers) && json.data.transfers.length > 0) {
-					const liveTransfers: StockTransferRecord[] = json.data.transfers.map((t: any) => ({
-						id: t.id,
-						codeTransfer: t.code,
-						date: new Date(t.createdAt).toLocaleDateString("id-ID"),
-						origin: t.fromWarehouse ? `${t.fromWarehouse.name} (${t.fromWarehouse.code})` : "Pusat / Request",
-						destination: t.toWarehouse ? `${t.toWarehouse.name} (${t.toWarehouse.code})` : "-",
-						products: t.items?.reduce((sum: number, it: any) => sum + (it.shippedQty || it.requestedQty || 0), 0) || 0,
-						status: t.status === "COMPLETED" ? "Success" : (t.status === "CANCELLED" || t.status === "REJECTED") ? "Cancelled" : "Pending",
-						manager: "Warehouse Ops",
-					}));
+				const json = (await res.json()) as {
+					data?: { transfers?: RawTransferRecord[] };
+				};
+				if (
+					json.data?.transfers &&
+					Array.isArray(json.data.transfers)
+				) {
+					const rawMap: Record<string, RawTransferRecord> = {};
+					const liveTransfers: StockTransferRecord[] =
+						json.data.transfers.map((tr) => {
+							rawMap[tr.id] = tr;
+							return {
+								id: tr.id,
+								codeTransfer: tr.code,
+								date: new Date(tr.createdAt).toLocaleDateString(
+									"id-ID",
+								),
+								origin: tr.fromWarehouse
+									? `${tr.fromWarehouse.name} (${tr.fromWarehouse.code})`
+									: "Pusat / Request",
+								destination: tr.toWarehouse
+									? `${tr.toWarehouse.name} (${tr.toWarehouse.code})`
+									: "-",
+								products:
+									tr.items?.reduce(
+										(sum, it) =>
+											sum +
+											(it.shippedQty ||
+												it.requestedQty ||
+												0),
+										0,
+									) || 0,
+								status: tr.status as TransferStatus,
+								manager: "Warehouse Ops",
+							};
+						});
+					rawTransfersById = rawMap;
 					transfers = liveTransfers;
 				}
 			}
@@ -54,69 +120,7 @@
 		loadLiveTransfers();
 	});
 
-	// Initial dataset based on prompt examples
-	let transfers = $state<StockTransferRecord[]>([
-		{
-			id: "trf-1",
-			codeTransfer: "TRF-20261019-2111",
-			date: "18/10/2026",
-			origin: "Gudang A - Jakarta Pusat",
-			destination: "Gudang B - Surabaya Timur",
-			products: 82,
-			status: "Success",
-			manager: "Yono",
-		},
-		{
-			id: "trf-2",
-			codeTransfer: "TRF-20261019-2112",
-			date: "19/10/2026",
-			origin: "Gudang B - Surabaya Timur",
-			destination: "Gudang C - Bandung Barat",
-			products: 45,
-			status: "Pending",
-			manager: "Budi Santoso",
-		},
-		{
-			id: "trf-3",
-			codeTransfer: "TRF-20261020-3001",
-			date: "20/10/2026",
-			origin: "Gudang C - Bandung Barat",
-			destination: "Gudang A - Jakarta Pusat",
-			products: 120,
-			status: "Pending",
-			manager: "Dewi Sartika",
-		},
-		{
-			id: "trf-4",
-			codeTransfer: "TRF-20261017-0941",
-			date: "17/10/2026",
-			origin: "Gudang D - Semarang Hub",
-			destination: "Gudang B - Surabaya Timur",
-			products: 30,
-			status: "Success",
-			manager: "Ahmad Fauzi",
-		},
-		{
-			id: "trf-5",
-			codeTransfer: "TRF-20261015-8820",
-			date: "15/10/2026",
-			origin: "Gudang A - Jakarta Pusat",
-			destination: "Gudang E - Medan Deli",
-			products: 64,
-			status: "Cancelled",
-			manager: "Yono",
-		},
-		{
-			id: "trf-6",
-			codeTransfer: "TRF-20261014-1109",
-			date: "14/10/2026",
-			origin: "Gudang E - Medan Deli",
-			destination: "Gudang C - Bandung Barat",
-			products: 90,
-			status: "Success",
-			manager: "Hendra Gunawan",
-		},
-	]);
+	let transfers = $state<StockTransferRecord[]>([]);
 
 	// Filter, Sort & Pagination states
 	let searchQuery = $state("");
@@ -167,49 +171,195 @@
 		},
 	]);
 
+	const master = getMasterState();
+	const activeWarehouses = $derived(master.activeWarehouses);
+
+	interface TransferVariantOption {
+		id: string;
+		name: string;
+		sku: string;
+		image: string;
+		stockOnHand: number;
+	}
+
+	interface SearchedProductOption {
+		id: string;
+		name: string;
+		thumb: string;
+		variants: TransferVariantOption[];
+	}
+
+	interface CreateTransferItemRow {
+		variantId: string;
+		label: string;
+		sku: string;
+		image: string;
+		stockOnHand: number;
+		qty: number;
+	}
+
+	const NO_ORIGIN_VALUE = "__NONE__";
+
+	let formMode = $state<"create" | "edit">("create");
+	let editingTransferId = $state<string | null>(null);
+	let editingTransferCode = $state("");
+	let createStatus = $state<"REQUESTED" | "DRAFT" | "IN_TRANSIT">(
+		"REQUESTED",
+	);
+	let createFromWarehouseId = $state(NO_ORIGIN_VALUE);
+	let createToWarehouseId = $state("");
+	let createNotes = $state("");
+	let createItems = $state<CreateTransferItemRow[]>([]);
+	let variantSearchInput = $state("");
+	let variantSearchInputRef = $state<HTMLInputElement | null>(null);
+	let hasSearchedProducts = $state(false);
+	let isProductDropdownOpen = $state(false);
+	let searchedProducts = $state<SearchedProductOption[]>([]);
+	let selectedVariantByProduct = $state<Record<string, string>>({});
+	let isLoadingVariants = $state(false);
+	let isCreatingTransfer = $state(false);
+	let createTransferError = $state<string | null>(null);
+
+	const createStatusItems = [
+		{
+			value: "REQUESTED",
+			label: "REQUESTED (Pull Request to Destination)",
+		},
+		{ value: "DRAFT", label: "DRAFT (Push Draft from Origin)" },
+		{
+			value: "IN_TRANSIT",
+			label: "IN_TRANSIT (Push & Ship FIFO Immediately)",
+		},
+	];
+
+	const originWarehouseItems = $derived([
+		...(createStatus === "REQUESTED"
+			? [
+					{
+						value: NO_ORIGIN_VALUE,
+						label: "Open Request (No Origin Yet)",
+					},
+				]
+			: []),
+		...activeWarehouses.map((wh) => ({
+			value: wh.id,
+			label: `${wh.name} (${wh.code})`,
+		})),
+	]);
+
+	const destinationWarehouseItems = $derived(
+		activeWarehouses.map((wh) => ({
+			value: wh.id,
+			label: `${wh.name} (${wh.code})`,
+		})),
+	);
+
+	async function loadTransferVariants(warehouseId?: string, search?: string) {
+		const trimmedSearch = search?.trim() ?? "";
+		if (!trimmedSearch) {
+			hasSearchedProducts = false;
+			searchedProducts = [];
+			selectedVariantByProduct = {};
+			return;
+		}
+
+		isLoadingVariants = true;
+		hasSearchedProducts = true;
+		try {
+			const params = new URLSearchParams({
+				limit: "30",
+				search: trimmedSearch,
+			});
+			if (warehouseId) {
+				params.set("warehouseId", warehouseId);
+			}
+			const res = await fetch(`/api/v1/products?${params.toString()}`);
+			if (!res.ok) return;
+			const json = (await res.json()) as {
+				data?: {
+					products?: Array<{
+						id: string;
+						name: string;
+						thumb?: string | null;
+						variants?: Array<{
+							id: string;
+							sku: string;
+							name: string;
+							image?: string | null;
+							stockOnHand?: number;
+						}>;
+					}>;
+				};
+			};
+			const fallbackImg =
+				"https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=150&auto=format&fit=crop&q=80";
+			const nextSelection: Record<string, string> = {};
+			const list: SearchedProductOption[] = [];
+
+			for (const p of json.data?.products ?? []) {
+				const productThumb =
+					p.thumb || p.variants?.[0]?.image || fallbackImg;
+				const mappedVariants: TransferVariantOption[] = (
+					p.variants ?? []
+				).map((v) => ({
+					id: v.id,
+					name: v.name,
+					sku: v.sku,
+					image: v.image || productThumb,
+					stockOnHand: v.stockOnHand ?? 0,
+				}));
+				if (mappedVariants.length > 0) {
+					list.push({
+						id: p.id,
+						name: p.name,
+						thumb: productThumb,
+						variants: mappedVariants,
+					});
+					nextSelection[p.id] =
+						selectedVariantByProduct[p.id] &&
+						mappedVariants.some(
+							(v) => v.id === selectedVariantByProduct[p.id],
+						)
+							? selectedVariantByProduct[p.id]
+							: mappedVariants[0].id;
+				}
+			}
+			searchedProducts = list;
+			selectedVariantByProduct = nextSelection;
+		} catch (err) {
+			console.error("Failed to load variants for transfer:", err);
+		} finally {
+			isLoadingVariants = false;
+		}
+	}
+
 	// Dialog & Toast states
 	let isCreateModalOpen = $state(false);
 	let isDetailModalOpen = $state(false);
-	let isEditModalOpen = $state(false);
 	let isDeleteModalOpen = $state(false);
 	let transferToDelete = $state<StockTransferRecord | null>(null);
 	let selectedIds = $state<(string | number)[]>([]);
 	let selectedTransfer = $state<StockTransferRecord | null>(null);
 	let toastMessage = $state<string | null>(null);
 
-	// Form inputs for create/edit
-	let formOrigin = $state("Gudang A - Jakarta Pusat");
-	let formDestination = $state("Gudang B - Surabaya Timur");
-	let formProducts = $state(20);
-	let formManager = $state("Yono");
-
-	const warehouseOptions = [
-		"Gudang A - Jakarta Pusat",
-		"Gudang B - Surabaya Timur",
-		"Gudang C - Bandung Barat",
-		"Gudang D - Semarang Hub",
-		"Gudang E - Medan Deli",
-	];
-
 	const warehouseFilterOptions = $derived([
 		{ value: "all", label: t("warehouse.transfer.filterWarehouse") },
-		{ value: "Gudang A", label: "Gudang A - Jakarta" },
-		{ value: "Gudang B", label: "Gudang B - Surabaya" },
-		{ value: "Gudang C", label: "Gudang C - Bandung" },
-		{ value: "Gudang D", label: "Gudang D - Semarang" },
-		{ value: "Gudang E", label: "Gudang E - Medan" },
+		...activeWarehouses.map((wh) => ({
+			value: wh.name,
+			label: `${wh.name} (${wh.code})`,
+		})),
 	]);
 
 	const statusFilterOptions = $derived([
 		{ value: "all", label: t("warehouse.transfer.filterStatus") },
-		{ value: "success", label: "Success" },
-		{ value: "pending", label: "Pending" },
-		{ value: "cancelled", label: "Cancelled" },
+		{ value: "DRAFT", label: "DRAFT" },
+		{ value: "REQUESTED", label: "REQUESTED" },
+		{ value: "APPROVED", label: "APPROVED" },
+		{ value: "IN_TRANSIT", label: "IN_TRANSIT" },
+		{ value: "COMPLETED", label: "COMPLETED" },
+		{ value: "REJECTED", label: "REJECTED" },
+		{ value: "CANCELLED", label: "CANCELLED" },
 	]);
-
-	const formWarehouseItems = $derived(
-		warehouseOptions.map((wh) => ({ value: wh, label: wh }))
-	);
 
 	function showToast(msg: string) {
 		toastMessage = msg;
@@ -287,41 +437,207 @@
 
 	// Actions
 	function openCreate() {
-		formOrigin = "Gudang A - Jakarta Pusat";
-		formDestination = "Gudang B - Surabaya Timur";
-		formProducts = 25;
-		formManager = "Yono";
+		formMode = "create";
+		editingTransferId = null;
+		editingTransferCode = "";
+		createStatus = "REQUESTED";
+		createFromWarehouseId = activeWarehouses[0]?.id ?? NO_ORIGIN_VALUE;
+		createToWarehouseId =
+			activeWarehouses[1]?.id ?? activeWarehouses[0]?.id ?? "";
+		createNotes = "";
+		createItems = [];
+		variantSearchInput = "";
+		hasSearchedProducts = false;
+		isProductDropdownOpen = false;
+		searchedProducts = [];
+		selectedVariantByProduct = {};
+		createTransferError = null;
 		isCreateModalOpen = true;
 	}
 
-	function handleCreateSubmit() {
-		if (formOrigin === formDestination) {
-			alert("Origin and destination warehouses cannot be the same.");
+	function handleSearchTransferVariants() {
+		if (!variantSearchInput.trim()) {
+			hasSearchedProducts = false;
+			isProductDropdownOpen = false;
+			searchedProducts = [];
+			return;
+		}
+		isProductDropdownOpen = true;
+		const effectiveOriginId =
+			createFromWarehouseId === NO_ORIGIN_VALUE || !createFromWarehouseId
+				? undefined
+				: createFromWarehouseId;
+		void loadTransferVariants(effectiveOriginId, variantSearchInput);
+	}
+
+	function addProductVariantToTransfer(
+		prod: SearchedProductOption,
+		variant: TransferVariantOption,
+	) {
+		if (!createItems.some((it) => it.variantId === variant.id)) {
+			createItems = [
+				...createItems,
+				{
+					variantId: variant.id,
+					label: `${prod.name} — ${variant.name} (${variant.sku})`,
+					sku: variant.sku,
+					image: variant.image || prod.thumb,
+					stockOnHand: variant.stockOnHand,
+					qty: 1,
+				},
+			];
+		}
+
+		isProductDropdownOpen = false;
+		variantSearchInput = "";
+		hasSearchedProducts = false;
+		searchedProducts = [];
+		selectedVariantByProduct = {};
+
+		requestAnimationFrame(() => {
+			variantSearchInputRef?.focus();
+		});
+	}
+
+	function handleCreateStatusChange(nextStatus: string) {
+		if (
+			nextStatus === "REQUESTED" ||
+			nextStatus === "DRAFT" ||
+			nextStatus === "IN_TRANSIT"
+		) {
+			createStatus = nextStatus;
+			if (
+				nextStatus !== "REQUESTED" &&
+				createFromWarehouseId === NO_ORIGIN_VALUE
+			) {
+				createFromWarehouseId = activeWarehouses[0]?.id ?? "";
+				if (hasSearchedProducts && variantSearchInput.trim()) {
+					void loadTransferVariants(
+						createFromWarehouseId || undefined,
+						variantSearchInput,
+					);
+				}
+			}
+		}
+	}
+
+	function handleOriginWarehouseChange(nextWarehouseId: string) {
+		createFromWarehouseId = nextWarehouseId;
+		if (hasSearchedProducts && variantSearchInput.trim()) {
+			const effectiveOriginId =
+				nextWarehouseId === NO_ORIGIN_VALUE || !nextWarehouseId
+					? undefined
+					: nextWarehouseId;
+			void loadTransferVariants(effectiveOriginId, variantSearchInput);
+		}
+	}
+
+	function removeCreateItemRow(index: number) {
+		createItems = createItems.filter((_, idx) => idx !== index);
+	}
+
+	async function handleCreateSubmit() {
+		createTransferError = null;
+		const normalizedFromWarehouseId =
+			createFromWarehouseId === NO_ORIGIN_VALUE || !createFromWarehouseId
+				? null
+				: createFromWarehouseId;
+
+		if (!createToWarehouseId) {
+			createTransferError = "Destination warehouse is required.";
+			return;
+		}
+		if (createStatus !== "REQUESTED" && !normalizedFromWarehouseId) {
+			createTransferError =
+				"Source warehouse is required for Draft or In-Transit transfers.";
+			return;
+		}
+		if (
+			normalizedFromWarehouseId &&
+			normalizedFromWarehouseId === createToWarehouseId
+		) {
+			createTransferError =
+				"Origin and destination warehouses cannot be the same.";
 			return;
 		}
 
-		const today = new Date();
-		const day = String(today.getDate()).padStart(2, "0");
-		const month = String(today.getMonth() + 1).padStart(2, "0");
-		const year = today.getFullYear();
-		const dateStr = `${day}/${month}/${year}`;
-		const randCode = Math.floor(1000 + Math.random() * 9000);
-		const code = `TRF-${year}${month}${day}-${randCode}`;
+		const validItems = createItems.filter(
+			(it) =>
+				it.variantId &&
+				Number.isInteger(Number(it.qty)) &&
+				Number(it.qty) > 0,
+		);
+		if (
+			validItems.length === 0 ||
+			validItems.length !== createItems.length
+		) {
+			createTransferError =
+				"Every item must have a selected variant and a positive quantity.";
+			return;
+		}
 
-		const newEntry: StockTransferRecord = {
-			id: "trf-" + Date.now(),
-			codeTransfer: code,
-			date: dateStr,
-			origin: formOrigin,
-			destination: formDestination,
-			products: Number(formProducts) || 1,
-			status: "Pending",
-			manager: formManager.trim() || "Operational Staff",
-		};
+		const uniqueVariants = new Set(validItems.map((it) => it.variantId));
+		if (uniqueVariants.size !== validItems.length) {
+			createTransferError =
+				"Duplicate variants are not allowed in the same transfer.";
+			return;
+		}
 
-		transfers = [newEntry, ...transfers];
-		isCreateModalOpen = false;
-		showToast(`Transfer order ${newEntry.codeTransfer} created!`);
+		isCreatingTransfer = true;
+		try {
+			const endpoint =
+				formMode === "edit" && editingTransferId
+					? `/api/v1/inventory/transfers/${editingTransferId}`
+					: "/api/v1/inventory/transfers";
+			const method = formMode === "edit" ? "PUT" : "POST";
+
+			const res = await fetch(endpoint, {
+				method,
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					fromWarehouseId: normalizedFromWarehouseId,
+					toWarehouseId: createToWarehouseId,
+					status: createStatus,
+					notes: createNotes.trim() || null,
+					items: validItems.map((it) => ({
+						variantId: it.variantId,
+						...(createStatus === "REQUESTED"
+							? { requestedQty: Number(it.qty) }
+							: { shippedQty: Number(it.qty) }),
+					})),
+				}),
+			});
+
+			const json = (await res.json().catch(() => null)) as {
+				message?: string;
+				data?: { code?: string };
+			} | null;
+
+			if (!res.ok) {
+				createTransferError =
+					json?.message ||
+					(formMode === "edit"
+						? "Failed to update stock transfer."
+						: "Failed to create stock transfer.");
+				return;
+			}
+
+			isCreateModalOpen = false;
+			showToast(
+				formMode === "edit"
+					? `Transfer order ${editingTransferCode} updated successfully!`
+					: `Transfer order ${json?.data?.code || ""} created successfully!`,
+			);
+			await loadLiveTransfers();
+		} catch (err) {
+			console.error("Failed to save stock transfer:", err);
+			createTransferError =
+				formMode === "edit"
+					? "Failed to update stock transfer."
+					: "Failed to create stock transfer.";
+		} finally {
+			isCreatingTransfer = false;
+		}
 	}
 
 	function handleDetail(item: StockTransferRecord) {
@@ -329,47 +645,171 @@
 		isDetailModalOpen = true;
 	}
 
-	function handleAccept(item: StockTransferRecord) {
-		transfers = transfers.map((t) =>
-			t.id === item.id ? { ...t, status: "Success" } : t,
-		);
-		showToast(`Transfer ${item.codeTransfer} accepted & completed!`);
+	async function handleAccept(item: StockTransferRecord) {
+		const raw = rawTransfersById[item.id];
+		if (!raw) {
+			showToast("Only live backend transfers can be processed.");
+			return;
+		}
+
+		try {
+			if (raw.status === "REQUESTED") {
+				if (!raw.fromWarehouseId) {
+					showToast(
+						"Assign an Origin Warehouse first (via Edit) before accepting.",
+					);
+					handleEdit(item);
+					return;
+				}
+				const approveRes = await fetch(
+					`/api/v1/inventory/transfers/${raw.id}/approve`,
+					{
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							fromWarehouseId: raw.fromWarehouseId,
+						}),
+					},
+				);
+				if (!approveRes.ok) {
+					const err = (await approveRes.json().catch(() => null)) as {
+						message?: string;
+					} | null;
+					showToast(err?.message || "Failed to approve transfer.");
+					return;
+				}
+
+				const shipRes = await fetch(
+					`/api/v1/inventory/transfers/${raw.id}/ship`,
+					{ method: "POST" },
+				);
+				if (!shipRes.ok) {
+					const err = (await shipRes.json().catch(() => null)) as {
+						message?: string;
+					} | null;
+					showToast(err?.message || "Failed to ship transfer.");
+					await loadLiveTransfers();
+					return;
+				}
+				showToast(
+					`Transfer ${item.codeTransfer} approved & shipped (IN_TRANSIT)!`,
+				);
+			} else if (raw.status === "DRAFT" || raw.status === "APPROVED") {
+				const shipRes = await fetch(
+					`/api/v1/inventory/transfers/${raw.id}/ship`,
+					{ method: "POST" },
+				);
+				if (!shipRes.ok) {
+					const err = (await shipRes.json().catch(() => null)) as {
+						message?: string;
+					} | null;
+					showToast(err?.message || "Failed to ship transfer.");
+					return;
+				}
+				showToast(
+					`Transfer ${item.codeTransfer} shipped (IN_TRANSIT)!`,
+				);
+			} else if (raw.status === "IN_TRANSIT") {
+				const receiveRes = await fetch(
+					`/api/v1/inventory/transfers/${raw.id}/receive`,
+					{ method: "POST" },
+				);
+				if (!receiveRes.ok) {
+					const err = (await receiveRes.json().catch(() => null)) as {
+						message?: string;
+					} | null;
+					showToast(err?.message || "Failed to receive transfer.");
+					return;
+				}
+				showToast(
+					`Transfer ${item.codeTransfer} received & completed!`,
+				);
+			} else {
+				showToast(`Transfer is already ${raw.status}.`);
+				return;
+			}
+
+			await loadLiveTransfers();
+		} catch (err) {
+			console.error("Accept transfer failed:", err);
+			showToast("Failed to process transfer acceptance.");
+		}
 	}
 
-	function handleReject(item: StockTransferRecord) {
-		transfers = transfers.map((t) =>
-			t.id === item.id ? { ...t, status: "Cancelled" } : t,
-		);
-		showToast(`Transfer ${item.codeTransfer} rejected / cancelled.`);
+	async function handleReject(item: StockTransferRecord) {
+		const raw = rawTransfersById[item.id];
+		if (!raw) {
+			showToast("Only live backend transfers can be rejected.");
+			return;
+		}
+
+		try {
+			const res = await fetch(
+				`/api/v1/inventory/transfers/${raw.id}/reject`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({}),
+				},
+			);
+			if (!res.ok) {
+				const err = (await res.json().catch(() => null)) as {
+					message?: string;
+				} | null;
+				showToast(err?.message || "Failed to reject transfer.");
+				return;
+			}
+			showToast(`Transfer ${item.codeTransfer} rejected.`);
+			await loadLiveTransfers();
+		} catch (err) {
+			console.error("Reject transfer failed:", err);
+			showToast("Failed to reject transfer.");
+		}
 	}
 
 	function handleEdit(item: StockTransferRecord) {
-		selectedTransfer = item;
-		formOrigin = item.origin;
-		formDestination = item.destination;
-		formProducts = item.products;
-		formManager = item.manager || "Yono";
-		isEditModalOpen = true;
-	}
+		const raw = rawTransfersById[item.id];
+		if (!raw) {
+			showToast("Only live backend transfers can be edited.");
+			return;
+		}
+		if (raw.status !== "DRAFT" && raw.status !== "REQUESTED") {
+			showToast("Only DRAFT or REQUESTED transfers can be edited.");
+			return;
+		}
 
-	function handleEditSubmit() {
-		if (!selectedTransfer) return;
-		transfers = transfers.map((t) => {
-			if (t.id === selectedTransfer?.id) {
-				return {
-					...t,
-					origin: formOrigin,
-					destination: formDestination,
-					products: Number(formProducts) || 1,
-					manager: formManager,
-				};
-			}
-			return t;
+		const fallbackImg =
+			"https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=150&auto=format&fit=crop&q=80";
+
+		formMode = "edit";
+		editingTransferId = raw.id;
+		editingTransferCode = raw.code;
+		createStatus = raw.status === "DRAFT" ? "DRAFT" : "REQUESTED";
+		createFromWarehouseId = raw.fromWarehouseId || NO_ORIGIN_VALUE;
+		createToWarehouseId = raw.toWarehouseId;
+		createNotes = raw.notes || "";
+		createItems = (raw.items ?? []).map((it) => {
+			const prodName = it.variant?.product?.name || "Product";
+			const varName = it.variant?.name || "Variant";
+			const varSku = it.variant?.sku || "-";
+			const varImg =
+				it.variant?.image || it.variant?.product?.thumb || fallbackImg;
+			return {
+				variantId: it.variantId,
+				label: `${prodName} — ${varName} (${varSku})`,
+				sku: varSku,
+				image: varImg,
+				stockOnHand: it.variant?.stockOnHand ?? 0,
+				qty: it.shippedQty || it.requestedQty || 1,
+			};
 		});
-		isEditModalOpen = false;
-		showToast(
-			`Transfer ${selectedTransfer.codeTransfer} updated successfully!`,
-		);
+		variantSearchInput = "";
+		hasSearchedProducts = false;
+		isProductDropdownOpen = false;
+		searchedProducts = [];
+		selectedVariantByProduct = {};
+		createTransferError = null;
+		isCreateModalOpen = true;
 	}
 
 	function handleDelete(item: StockTransferRecord) {
@@ -384,18 +824,70 @@
 		isDeleteModalOpen = true;
 	}
 
-	function handleConfirmDelete() {
+	async function handleConfirmDelete() {
 		if (transferToDelete) {
 			const code = transferToDelete.codeTransfer;
 			const id = transferToDelete.id;
-			transfers = transfers.filter((t) => t.id !== id);
-			selectedIds = selectedIds.filter((selectedId) => selectedId !== id);
-			showToast(`Transfer ${code} deleted.`);
+			try {
+				const res = await fetch(`/api/v1/inventory/transfers/${id}`, {
+					method: "DELETE",
+				});
+				if (!res.ok) {
+					const err = (await res.json().catch(() => null)) as {
+						message?: string;
+					} | null;
+					showToast(
+						err?.message || `Failed to delete transfer ${code}.`,
+					);
+					return;
+				}
+				selectedIds = selectedIds.filter(
+					(selectedId) => selectedId !== id,
+				);
+				showToast(`Transfer ${code} deleted.`);
+				await loadLiveTransfers();
+			} catch (err) {
+				console.error("Delete transfer failed:", err);
+				showToast(`Failed to delete transfer ${code}.`);
+			} finally {
+				transferToDelete = null;
+			}
 		} else {
-			const count = selectedIds.length;
-			transfers = transfers.filter((t) => !selectedIds.includes(t.id));
-			selectedIds = [];
-			showToast(`${count} transfer berhasil dihapus.`);
+			const idsToDelete = selectedIds.map((id) => String(id));
+			let deletedCount = 0;
+			let firstError: string | null = null;
+			try {
+				const results = await Promise.all(
+					idsToDelete.map(async (id) => {
+						const res = await fetch(
+							`/api/v1/inventory/transfers/${id}`,
+							{ method: "DELETE" },
+						);
+						if (res.ok) {
+							deletedCount++;
+							return true;
+						}
+						const err = (await res.json().catch(() => null)) as {
+							message?: string;
+						} | null;
+						if (!firstError && err?.message) {
+							firstError = err.message;
+						}
+						return false;
+					}),
+				);
+				selectedIds = [];
+				if (deletedCount > 0) {
+					showToast(`${deletedCount} transfer berhasil dihapus.`);
+					await loadLiveTransfers();
+				} else if (firstError) {
+					showToast(firstError);
+				}
+				void results;
+			} catch (err) {
+				console.error("Bulk delete transfers failed:", err);
+				showToast("Failed to delete selected transfers.");
+			}
 		}
 		transferToDelete = null;
 	}
@@ -477,8 +969,14 @@
 					bind:value={selectedWarehouse}
 					items={warehouseFilterOptions}
 				>
-					<Select.Trigger class="h-10 w-full rounded-lg border border-border bg-white dark:bg-card px-3 text-xs font-medium text-foreground shadow-xs cursor-pointer hover:border-primary/50 hover:bg-slate-50 dark:hover:bg-muted/60 transition-colors">
-						<Select.Value placeholder={t("warehouse.transfer.filterWarehouse")} />
+					<Select.Trigger
+						class="h-10 w-full rounded-lg border border-border bg-white dark:bg-card px-3 text-xs font-medium text-foreground shadow-xs cursor-pointer hover:border-primary/50 hover:bg-slate-50 dark:hover:bg-muted/60 transition-colors"
+					>
+						<Select.Value
+							placeholder={t(
+								"warehouse.transfer.filterWarehouse",
+							)}
+						/>
 					</Select.Trigger>
 					<Select.Content>
 						{#each warehouseFilterOptions as opt}
@@ -497,8 +995,12 @@
 					bind:value={selectedStatus}
 					items={statusFilterOptions}
 				>
-					<Select.Trigger class="h-10 w-full rounded-lg border border-border bg-white dark:bg-card px-3 text-xs font-medium text-foreground shadow-xs cursor-pointer hover:border-primary/50 hover:bg-slate-50 dark:hover:bg-muted/60 transition-colors">
-						<Select.Value placeholder={t("warehouse.transfer.filterStatus")} />
+					<Select.Trigger
+						class="h-10 w-full rounded-lg border border-border bg-white dark:bg-card px-3 text-xs font-medium text-foreground shadow-xs cursor-pointer hover:border-primary/50 hover:bg-slate-50 dark:hover:bg-muted/60 transition-colors"
+					>
+						<Select.Value
+							placeholder={t("warehouse.transfer.filterStatus")}
+						/>
 					</Select.Trigger>
 					<Select.Content>
 						{#each statusFilterOptions as opt}
@@ -517,7 +1019,9 @@
 				class="h-10 gap-1.5 rounded-lg border border-border bg-white dark:bg-card px-3.5 text-xs font-semibold text-foreground hover:bg-slate-50 dark:hover:bg-muted hover:text-foreground shadow-xs cursor-pointer shrink-0 transition-colors group/reset"
 				title="Reset all filters"
 			>
-				<RotateCcwIcon class="size-3.5 text-muted-foreground group-hover/reset:text-foreground transition-colors" />
+				<RotateCcwIcon
+					class="size-3.5 text-muted-foreground group-hover/reset:text-foreground transition-colors"
+				/>
 				<span>{t("warehouse.transfer.reset")}</span>
 			</Button.Root>
 
@@ -552,7 +1056,13 @@
 		bind:selectedIds
 		onBulkDelete={handleOpenBulkDelete}
 	>
-		{#snippet cell({ item, column }: { item: StockTransferRecord; column: DataTableColumn<StockTransferRecord> })}
+		{#snippet cell({
+			item,
+			column,
+		}: {
+			item: StockTransferRecord;
+			column: DataTableColumn<StockTransferRecord>;
+		})}
 			{#if column.id === "code"}
 				<span class="font-mono text-xs font-bold text-primary">
 					{item.codeTransfer}
@@ -584,7 +1094,7 @@
 					{item.products} units
 				</span>
 			{:else if column.id === "status"}
-				{#if item.status === "Success"}
+				{#if item.status === "COMPLETED"}
 					<span
 						class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
 					>
@@ -592,7 +1102,22 @@
 						></span>
 						{item.status}
 					</span>
-				{:else if item.status === "Pending"}
+				{:else if item.status === "IN_TRANSIT"}
+					<span
+						class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-blue-500/10 text-blue-600 dark:text-blue-400"
+					>
+						<span class="size-1.5 rounded-full bg-blue-500"></span>
+						{item.status}
+					</span>
+				{:else if item.status === "APPROVED"}
+					<span
+						class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
+					>
+						<span class="size-1.5 rounded-full bg-indigo-500"
+						></span>
+						{item.status}
+					</span>
+				{:else if item.status === "REQUESTED" || item.status === "DRAFT"}
 					<span
 						class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400"
 					>
@@ -632,36 +1157,46 @@
 							<span>{t("warehouse.transfer.detail")}</span>
 						</DropdownMenu.Item>
 
-						{#if item.status === "Pending"}
-							<!-- Accept -->
+						{#if item.status === "DRAFT" || item.status === "REQUESTED" || item.status === "APPROVED" || item.status === "IN_TRANSIT"}
+							<!-- Accept / Receive -->
 							<DropdownMenu.Item
 								onclick={() => handleAccept(item)}
 								class="flex items-center gap-2 px-2.5 py-1.5 text-xs rounded-md cursor-pointer text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10"
 							>
 								<CheckIcon class="size-3.5 text-emerald-500" />
-								<span>{t("warehouse.transfer.accept")}</span>
+								<span>
+									{item.status === "IN_TRANSIT"
+										? "Receive"
+										: t("warehouse.transfer.accept")}
+								</span>
 							</DropdownMenu.Item>
 
-							<!-- Reject -->
-							<DropdownMenu.Item
-								onclick={() => handleReject(item)}
-								class="flex items-center gap-2 px-2.5 py-1.5 text-xs rounded-md cursor-pointer text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
-							>
-								<XIcon class="size-3.5 text-rose-500" />
-								<span>{t("warehouse.transfer.reject")}</span>
-							</DropdownMenu.Item>
+							{#if item.status !== "IN_TRANSIT"}
+								<!-- Reject -->
+								<DropdownMenu.Item
+									onclick={() => handleReject(item)}
+									class="flex items-center gap-2 px-2.5 py-1.5 text-xs rounded-md cursor-pointer text-rose-600 dark:text-rose-400 hover:bg-rose-500/10"
+								>
+									<XIcon class="size-3.5 text-rose-500" />
+									<span>
+										{t("warehouse.transfer.reject")}
+									</span>
+								</DropdownMenu.Item>
+							{/if}
 						{/if}
 
-						<!-- Edit -->
-						<DropdownMenu.Item
-							onclick={() => handleEdit(item)}
-							class="flex items-center gap-2 px-2.5 py-1.5 text-xs rounded-md cursor-pointer hover:bg-muted"
-						>
-							<PencilIcon
-								class="size-3.5 text-muted-foreground"
-							/>
-							<span>{t("warehouse.transfer.edit")}</span>
-						</DropdownMenu.Item>
+						{#if item.status === "DRAFT" || item.status === "REQUESTED"}
+							<!-- Edit -->
+							<DropdownMenu.Item
+								onclick={() => handleEdit(item)}
+								class="flex items-center gap-2 px-2.5 py-1.5 text-xs rounded-md cursor-pointer hover:bg-muted"
+							>
+								<PencilIcon
+									class="size-3.5 text-muted-foreground"
+								/>
+								<span>{t("warehouse.transfer.edit")}</span>
+							</DropdownMenu.Item>
+						{/if}
 
 						<DropdownMenu.Separator
 							class="my-1 border-t border-border/60"
@@ -697,145 +1232,493 @@
 	</DataTable>
 </div>
 
-<!-- Modal: Create Stock Transfer -->
-{#if isCreateModalOpen}
-	<div
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
+<!-- Modal: Create / Edit Stock Transfer (Reusable) -->
+<Dialog.Root bind:open={isCreateModalOpen}>
+	<Dialog.Content
+		class="sm:max-w-2xl rounded-xl max-h-[90vh] overflow-y-auto"
 	>
-		<div
-			class="relative w-full max-w-md rounded-xl border border-border/80 bg-card p-6 shadow-xl transition-all"
-		>
-			<div
-				class="flex items-center justify-between pb-4 border-b border-border/60"
+		<Dialog.Header>
+			<Dialog.Title
+				class="font-heading text-base font-bold text-foreground"
 			>
-				<h3 class="font-heading text-lg font-bold text-foreground">
-					{t("warehouse.transfer.createBtn")}
-				</h3>
-				<button
-					type="button"
-					onclick={() => (isCreateModalOpen = false)}
-					class="rounded-md text-muted-foreground hover:text-foreground cursor-pointer"
+				{formMode === "edit"
+					? `Edit Stock Transfer · ${editingTransferCode}`
+					: t("warehouse.transfer.createBtn")}
+			</Dialog.Title>
+			<Dialog.Description class="text-xs text-muted-foreground">
+				{formMode === "edit"
+					? "Update transfer mode, warehouses, product variants, or notes for this transfer."
+					: "Create a pull request or push stock transfer between warehouses."}
+			</Dialog.Description>
+		</Dialog.Header>
+
+		<form
+			onsubmit={(e) => {
+				e.preventDefault();
+				void handleCreateSubmit();
+			}}
+			class="space-y-4 pt-2"
+		>
+			<div class="space-y-1.5">
+				<Label
+					for="create-transfer-status"
+					class="text-xs font-semibold text-foreground"
 				>
-					<XIcon class="size-4" />
-				</button>
+					Transfer Mode / Status
+				</Label>
+				<Select.Root
+					type="single"
+					value={createStatus}
+					onValueChange={handleCreateStatusChange}
+					items={createStatusItems}
+				>
+					<Select.Trigger
+						id="create-transfer-status"
+						class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground shadow-xs"
+					>
+						<Select.Value placeholder="Select transfer mode" />
+					</Select.Trigger>
+					<Select.Content>
+						{#each createStatusItems as item}
+							<Select.Item value={item.value} label={item.label}>
+								{item.label}
+							</Select.Item>
+						{/each}
+					</Select.Content>
+				</Select.Root>
 			</div>
 
-			<form
-				onsubmit={(e) => {
-					e.preventDefault();
-					handleCreateSubmit();
-				}}
-				class="space-y-4 pt-4"
-			>
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
 				<div class="space-y-1.5">
-					<label
+					<Label
 						for="create-origin-warehouse"
 						class="text-xs font-semibold text-foreground"
 					>
 						{t("warehouse.transfer.colOrigin")}
-					</label>
+						{#if createStatus === "REQUESTED"}
+							<span class="text-muted-foreground font-normal">
+								(Optional)
+							</span>
+						{/if}
+					</Label>
 					<Select.Root
 						type="single"
-						bind:value={formOrigin}
-						items={formWarehouseItems}
+						value={createFromWarehouseId}
+						onValueChange={handleOriginWarehouseChange}
+						items={originWarehouseItems}
 					>
 						<Select.Trigger
 							id="create-origin-warehouse"
 							class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground shadow-xs"
 						>
-							<Select.Value placeholder="Select origin warehouse" />
+							<Select.Value
+								placeholder="Select origin warehouse"
+							/>
 						</Select.Trigger>
 						<Select.Content>
-							{#each warehouseOptions as wh}
-								<Select.Item value={wh} label={wh}>{wh}</Select.Item>
+							{#each originWarehouseItems as item}
+								<Select.Item
+									value={item.value}
+									label={item.label}
+								>
+									{item.label}
+								</Select.Item>
 							{/each}
 						</Select.Content>
 					</Select.Root>
 				</div>
 
 				<div class="space-y-1.5">
-					<label
+					<Label
 						for="create-destination-warehouse"
 						class="text-xs font-semibold text-foreground"
 					>
 						{t("warehouse.transfer.colDestination")}
-					</label>
+					</Label>
 					<Select.Root
 						type="single"
-						bind:value={formDestination}
-						items={formWarehouseItems}
+						bind:value={createToWarehouseId}
+						items={destinationWarehouseItems}
 					>
 						<Select.Trigger
 							id="create-destination-warehouse"
 							class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground shadow-xs"
 						>
-							<Select.Value placeholder="Select destination warehouse" />
+							<Select.Value
+								placeholder="Select destination warehouse"
+							/>
 						</Select.Trigger>
 						<Select.Content>
-							{#each warehouseOptions as wh}
-								<Select.Item value={wh} label={wh}>{wh}</Select.Item>
+							{#each destinationWarehouseItems as item}
+								<Select.Item
+									value={item.value}
+									label={item.label}
+								>
+									{item.label}
+								</Select.Item>
 							{/each}
 						</Select.Content>
 					</Select.Root>
 				</div>
+			</div>
 
-				<div class="space-y-1.5">
-					<label
-						for="create-transfer-products"
-						class="text-xs font-semibold text-foreground"
-					>
-						{t("warehouse.transfer.colProducts")} Count
-					</label>
-					<input
-						id="create-transfer-products"
-						type="number"
-						min="1"
-						bind:value={formProducts}
-						class="h-9 w-full rounded-lg border border-border/80 bg-background px-3 text-xs text-foreground focus:border-primary focus:outline-hidden focus:ring-1 focus:ring-primary"
-						required
-					/>
+			<div class="space-y-3">
+				<Label class="text-xs font-semibold text-foreground">
+					Add Product Variants
+				</Label>
+
+				<!-- Search Product Dropdown Container -->
+				<div class="relative">
+					<div class="flex items-center gap-2">
+						<div class="relative flex-1">
+							<SearchIcon
+								class="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+							/>
+							<Input
+								type="text"
+								bind:ref={variantSearchInputRef}
+								bind:value={variantSearchInput}
+								placeholder="Search product name or SKU..."
+								onkeydown={(e: KeyboardEvent) => {
+									if (e.key === "Enter") {
+										e.preventDefault();
+										handleSearchTransferVariants();
+									} else if (e.key === "Escape") {
+										isProductDropdownOpen = false;
+									}
+								}}
+								class="h-9 pl-9 text-xs"
+							/>
+						</div>
+						<Button.Root
+							type="button"
+							variant="secondary"
+							size="sm"
+							onclick={handleSearchTransferVariants}
+							disabled={isLoadingVariants}
+							class="h-9 gap-1.5 px-3 text-xs font-medium cursor-pointer shrink-0"
+						>
+							<SearchIcon class="size-3.5" />
+							<span>
+								{isLoadingVariants ? "Searching..." : "Search"}
+							</span>
+						</Button.Root>
+					</div>
+
+					<!-- Search Dropdown Panel (opens when user presses Enter or clicks Search) -->
+					{#if isProductDropdownOpen && (hasSearchedProducts || isLoadingVariants)}
+						<div
+							class="absolute left-0 right-0 top-full z-50 mt-1.5 rounded-xl border border-border bg-popover text-popover-foreground shadow-lg"
+						>
+							<div
+								class="flex items-center justify-between border-b border-border/60 px-3 py-2"
+							>
+								<span
+									class="text-[11px] font-semibold text-muted-foreground"
+								>
+									{isLoadingVariants
+										? "Searching products..."
+										: `Search Results (${searchedProducts.length})`}
+								</span>
+								<Button.Root
+									type="button"
+									variant="ghost"
+									size="icon"
+									onclick={() =>
+										(isProductDropdownOpen = false)}
+									class="size-6 text-muted-foreground hover:text-foreground cursor-pointer"
+									aria-label="Close search results"
+								>
+									<XIcon class="size-3.5" />
+								</Button.Root>
+							</div>
+							<div
+								class="max-h-60 overflow-y-auto divide-y divide-border/50"
+							>
+								{#if isLoadingVariants}
+									<p
+										class="p-4 text-center text-xs text-muted-foreground"
+									>
+										Searching products...
+									</p>
+								{:else if searchedProducts.length === 0}
+									<p
+										class="p-4 text-center text-xs text-muted-foreground"
+									>
+										No products found matching "{variantSearchInput}".
+									</p>
+								{:else}
+									{#each searchedProducts as prod}
+										{@const selectedVariantId =
+											selectedVariantByProduct[prod.id] ||
+											prod.variants[0]?.id}
+										{@const selectedVariant =
+											prod.variants.find(
+												(v) =>
+													v.id === selectedVariantId,
+											) ?? prod.variants[0]}
+										{@const isAdded = selectedVariant
+											? createItems.some(
+													(it) =>
+														it.variantId ===
+														selectedVariant.id,
+												)
+											: false}
+										<div
+											class="flex flex-col gap-2.5 p-3 text-xs hover:bg-muted/30 transition-colors"
+										>
+											<div
+												class="flex items-center gap-3"
+											>
+												<img
+													src={prod.thumb}
+													alt={prod.name}
+													class="size-11 shrink-0 rounded-md border border-border object-cover bg-background"
+												/>
+												<div class="min-w-0 flex-1">
+													<p
+														class="truncate font-semibold text-foreground"
+													>
+														{prod.name}
+													</p>
+													<p
+														class="text-[11px] text-muted-foreground"
+													>
+														{prod.variants.length} variant(s)
+													</p>
+												</div>
+											</div>
+
+											{#if selectedVariant}
+												<div
+													class="flex items-center gap-2"
+												>
+													<div class="flex-1 min-w-0">
+														<Select.Root
+															type="single"
+															bind:value={
+																selectedVariantByProduct[
+																	prod.id
+																]
+															}
+															items={prod.variants.map(
+																(v) => ({
+																	value: v.id,
+																	label: `${v.name} (${v.sku}) · Stock: ${v.stockOnHand}`,
+																}),
+															)}
+														>
+															<Select.Trigger
+																class="h-9 w-full rounded-lg border border-border bg-card px-2.5 text-xs text-foreground shadow-xs"
+															>
+																<div
+																	class="flex items-center gap-2 min-w-0 flex-1"
+																>
+																	<img
+																		src={selectedVariant.image}
+																		alt={selectedVariant.name}
+																		class="size-5 shrink-0 rounded object-cover border border-border"
+																	/>
+																	<span
+																		class="truncate"
+																	>
+																		{selectedVariant.name}
+																		({selectedVariant.sku})
+																		· Stock: {selectedVariant.stockOnHand}
+																	</span>
+																</div>
+															</Select.Trigger>
+															<Select.Content>
+																{#each prod.variants as v}
+																	<Select.Item
+																		value={v.id}
+																		label={`${v.name} (${v.sku}) · Stock: ${v.stockOnHand}`}
+																	>
+																		<div
+																			class="flex items-center gap-2"
+																		>
+																			<img
+																				src={v.image}
+																				alt={v.name}
+																				class="size-6 shrink-0 rounded object-cover border border-border"
+																			/>
+																			<div
+																				class="min-w-0"
+																			>
+																				<p
+																					class="truncate text-xs font-medium"
+																				>
+																					{v.name}
+																				</p>
+																				<p
+																					class="text-[10px] text-muted-foreground font-mono"
+																				>
+																					{v.sku}
+																					·
+																					Stock:
+																					{v.stockOnHand}
+																				</p>
+																			</div>
+																		</div>
+																	</Select.Item>
+																{/each}
+															</Select.Content>
+														</Select.Root>
+													</div>
+
+													<Button.Root
+														type="button"
+														variant={isAdded
+															? "secondary"
+															: "outline"}
+														size="sm"
+														disabled={isAdded}
+														onclick={() =>
+															addProductVariantToTransfer(
+																prod,
+																selectedVariant,
+															)}
+														class="h-9 gap-1 px-3 text-xs shrink-0 cursor-pointer"
+													>
+														{#if isAdded}
+															<CheckIcon
+																class="size-3.5"
+															/>
+															<span>Added</span>
+														{:else}
+															<PlusIcon
+																class="size-3.5"
+															/>
+															<span>Add</span>
+														{/if}
+													</Button.Root>
+												</div>
+											{/if}
+										</div>
+									{/each}
+								{/if}
+							</div>
+						</div>
+					{/if}
 				</div>
 
-				<div class="space-y-1.5">
-					<label
-						for="create-transfer-manager"
-						class="text-xs font-semibold text-foreground"
-					>
-						Operational Manager In-Charge
-					</label>
-					<input
-						id="create-transfer-manager"
-						type="text"
-						bind:value={formManager}
-						class="h-9 w-full rounded-lg border border-border/80 bg-background px-3 text-xs text-foreground focus:border-primary focus:outline-hidden focus:ring-1 focus:ring-primary"
-						required
-					/>
+				<!-- Selected Transfer Items -->
+				<div class="space-y-2">
+					<Label class="text-xs font-semibold text-foreground">
+						Selected Items ({createItems.length})
+					</Label>
+					{#if createItems.length === 0}
+						<p
+							class="rounded-lg border border-dashed border-border/80 p-3 text-center text-[11px] text-muted-foreground"
+						>
+							Search and click "Add" above to include product
+							variants.
+						</p>
+					{:else}
+						<div class="space-y-2 max-h-44 overflow-y-auto pr-1">
+							{#each createItems as itemRow, idx}
+								<div
+									class="flex items-center gap-2.5 rounded-lg border border-border/70 bg-card px-3 py-2"
+								>
+									<img
+										src={itemRow.image}
+										alt={itemRow.label}
+										class="size-9 shrink-0 rounded-md border border-border object-cover"
+									/>
+									<div class="min-w-0 flex-1">
+										<p
+											class="truncate text-xs font-medium text-foreground"
+										>
+											{itemRow.label}
+										</p>
+										<p
+											class="text-[11px] text-muted-foreground"
+										>
+											Stock: <span class="font-mono">
+												{itemRow.stockOnHand}
+											</span>
+										</p>
+									</div>
+									<Input
+										type="number"
+										min={1}
+										step={1}
+										bind:value={itemRow.qty}
+										placeholder="Qty"
+										class="h-8 w-20 shrink-0 text-xs font-mono"
+										required
+									/>
+									<Button.Root
+										type="button"
+										variant="ghost"
+										size="icon"
+										onclick={() => removeCreateItemRow(idx)}
+										class="size-8 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive cursor-pointer"
+										aria-label="Remove item"
+									>
+										<Trash2Icon class="size-3.5" />
+									</Button.Root>
+								</div>
+							{/each}
+						</div>
+					{/if}
 				</div>
+			</div>
 
-				<div
-					class="flex items-center justify-end gap-2 pt-4 border-t border-border/60"
+			<div class="space-y-1.5">
+				<Label
+					for="create-transfer-notes"
+					class="text-xs font-semibold text-foreground"
 				>
-					<Button.Root
-						type="button"
-						variant="outline"
-						size="sm"
-						onclick={() => (isCreateModalOpen = false)}
-						class="text-xs cursor-pointer bg-white dark:bg-card hover:bg-slate-50 border border-border shadow-xs"
-					>
-						{t("common.cancel")}
-					</Button.Root>
-					<Button.Root
-						type="submit"
-						size="sm"
-						class="text-xs font-semibold bg-primary text-white hover:bg-primary/90 cursor-pointer"
-					>
-						Dispatch Transfer
-					</Button.Root>
+					Notes (Optional)
+				</Label>
+				<Textarea
+					id="create-transfer-notes"
+					rows={2}
+					bind:value={createNotes}
+					placeholder="e.g. Restock urgent menjelang promo akhir pekan"
+					class="text-xs"
+				/>
+			</div>
+
+			{#if createTransferError}
+				<div
+					class="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+				>
+					{createTransferError}
 				</div>
-			</form>
-		</div>
-	</div>
-{/if}
+			{/if}
+
+			<Dialog.Footer
+				class="pt-4 border-t border-border/60 flex justify-end gap-2"
+			>
+				<Button.Root
+					type="button"
+					variant="outline"
+					size="sm"
+					onclick={() => (isCreateModalOpen = false)}
+					class="text-xs cursor-pointer"
+				>
+					{t("common.cancel")}
+				</Button.Root>
+				<Button.Root
+					type="submit"
+					size="sm"
+					disabled={isCreatingTransfer}
+					class="text-xs font-semibold bg-primary text-white hover:bg-primary/90 cursor-pointer"
+				>
+					{isCreatingTransfer
+						? formMode === "edit"
+							? "Updating..."
+							: "Creating..."
+						: formMode === "edit"
+							? "Update Transfer"
+							: "Create Transfer"}
+				</Button.Root>
+			</Dialog.Footer>
+		</form>
+	</Dialog.Content>
+</Dialog.Root>
 
 <!-- Modal: Detail Stock Transfer -->
 {#if isDetailModalOpen && selectedTransfer}
@@ -868,51 +1751,51 @@
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
 					<span class="text-muted-foreground">Code Transfer:</span>
-					<span class="font-mono font-bold text-primary"
-						>{selectedTransfer.codeTransfer}</span
-					>
+					<span class="font-mono font-bold text-primary">
+						{selectedTransfer.codeTransfer}
+					</span>
 				</div>
 				<div
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
 					<span class="text-muted-foreground">Date:</span>
-					<span class="font-mono text-foreground"
-						>{selectedTransfer.date}</span
-					>
+					<span class="font-mono text-foreground">
+						{selectedTransfer.date}
+					</span>
 				</div>
 				<div
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
 					<span class="text-muted-foreground">Origin Hub:</span>
-					<span class="font-semibold text-foreground text-right"
-						>{selectedTransfer.origin}</span
-					>
+					<span class="font-semibold text-foreground text-right">
+						{selectedTransfer.origin}
+					</span>
 				</div>
 				<div
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
 					<span class="text-muted-foreground">Destination Hub:</span>
-					<span class="font-semibold text-foreground text-right"
-						>{selectedTransfer.destination}</span
-					>
+					<span class="font-semibold text-foreground text-right">
+						{selectedTransfer.destination}
+					</span>
 				</div>
 				<div
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
-					<span class="text-muted-foreground"
-						>Quantity Dispatched:</span
-					>
-					<span class="font-semibold text-foreground"
-						>{selectedTransfer.products} Items</span
-					>
+					<span class="text-muted-foreground">
+						Quantity Dispatched:
+					</span>
+					<span class="font-semibold text-foreground">
+						{selectedTransfer.products} Items
+					</span>
 				</div>
 				<div
 					class="flex justify-between items-center py-2 border-b border-border/40"
 				>
 					<span class="text-muted-foreground">Status:</span>
-					<span class="font-semibold text-foreground"
-						>{selectedTransfer.status}</span
-					>
+					<span class="font-semibold text-foreground">
+						{selectedTransfer.status}
+					</span>
 				</div>
 			</div>
 
@@ -931,133 +1814,14 @@
 	</div>
 {/if}
 
-<!-- Modal: Edit Stock Transfer -->
-{#if isEditModalOpen && selectedTransfer}
-	<div
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
-	>
-		<div
-			class="relative w-full max-w-md rounded-xl border border-border/80 bg-card p-6 shadow-xl transition-all"
-		>
-			<div
-				class="flex items-center justify-between pb-4 border-b border-border/60"
-			>
-				<h3 class="font-heading text-lg font-bold text-foreground">
-					Edit Stock Transfer
-				</h3>
-				<button
-					type="button"
-					onclick={() => (isEditModalOpen = false)}
-					class="rounded-md text-muted-foreground hover:text-foreground cursor-pointer"
-				>
-					<XIcon class="size-4" />
-				</button>
-			</div>
-
-			<form
-				onsubmit={(e) => {
-					e.preventDefault();
-					handleEditSubmit();
-				}}
-				class="space-y-4 pt-4"
-			>
-				<div class="space-y-1.5">
-					<label
-						for="edit-transfer-origin"
-						class="text-xs font-semibold text-foreground"
-						>Origin</label
-					>
-					<Select.Root
-						type="single"
-						bind:value={formOrigin}
-						items={formWarehouseItems}
-					>
-						<Select.Trigger
-							id="edit-transfer-origin"
-							class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground shadow-xs"
-						>
-							<Select.Value placeholder="Select origin warehouse" />
-						</Select.Trigger>
-						<Select.Content>
-							{#each warehouseOptions as wh}
-								<Select.Item value={wh} label={wh}>{wh}</Select.Item>
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				</div>
-
-				<div class="space-y-1.5">
-					<label
-						for="edit-transfer-destination"
-						class="text-xs font-semibold text-foreground"
-						>Destination</label
-					>
-					<Select.Root
-						type="single"
-						bind:value={formDestination}
-						items={formWarehouseItems}
-					>
-						<Select.Trigger
-							id="edit-transfer-destination"
-							class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs text-foreground shadow-xs"
-						>
-							<Select.Value placeholder="Select destination warehouse" />
-						</Select.Trigger>
-						<Select.Content>
-							{#each warehouseOptions as wh}
-								<Select.Item value={wh} label={wh}>{wh}</Select.Item>
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				</div>
-
-				<div class="space-y-1.5">
-					<label
-						for="edit-transfer-products"
-						class="text-xs font-semibold text-foreground"
-						>Products</label
-					>
-					<input
-						id="edit-transfer-products"
-						type="number"
-						min="1"
-						bind:value={formProducts}
-						class="h-9 w-full rounded-lg border border-border/80 bg-white dark:bg-card px-3 text-xs text-foreground focus:border-primary focus:outline-hidden focus:ring-1 focus:ring-primary shadow-xs"
-						required
-					/>
-				</div>
-
-				<div
-					class="flex items-center justify-end gap-2 pt-4 border-t border-border/60"
-				>
-					<Button.Root
-						type="button"
-						variant="outline"
-						size="sm"
-						onclick={() => (isEditModalOpen = false)}
-						class="text-xs cursor-pointer bg-white dark:bg-card hover:bg-slate-50 border border-border shadow-xs"
-					>
-						Cancel
-					</Button.Root>
-					<Button.Root
-						type="submit"
-						size="sm"
-						class="text-xs font-semibold bg-primary text-white hover:bg-primary/90 cursor-pointer"
-					>
-						Update Transfer
-					</Button.Root>
-				</div>
-			</form>
-		</div>
-	</div>
-{/if}
-
 <!-- Modal: Delete Confirmation (Single & Bulk) -->
 <ConfirmDialog
 	bind:open={isDeleteModalOpen}
 	title={transferToDelete
 		? t("warehouse.transfer.deleteTitle")
-		: t("warehouse.transfer.deleteBulkTitle", { count: selectedIds.length })}
+		: t("warehouse.transfer.deleteBulkTitle", {
+				count: selectedIds.length,
+			})}
 	description={transferToDelete
 		? t("warehouse.transfer.deleteDesc")
 		: t("warehouse.transfer.deleteBulkDesc")}
@@ -1068,14 +1832,19 @@
 >
 	{#if transferToDelete}
 		<p>
-			{t("warehouse.transfer.deleteConfirmSingleQuestion")} <strong class="text-red-600 dark:text-red-400 font-bold">{transferToDelete.codeTransfer}</strong>?
+			{t("warehouse.transfer.deleteConfirmSingleQuestion")}
+			<strong class="text-red-600 dark:text-red-400 font-bold">
+				{transferToDelete.codeTransfer}
+			</strong>?
 		</p>
 		<p class="text-xs text-muted-foreground">
 			{t("warehouse.transfer.deleteConfirmSingleWarning")}
 		</p>
 	{:else}
 		<p>
-			{t("warehouse.transfer.deleteConfirmBulkQuestion", { count: selectedIds.length })}
+			{t("warehouse.transfer.deleteConfirmBulkQuestion", {
+				count: selectedIds.length,
+			})}
 		</p>
 		<p class="text-xs text-muted-foreground">
 			{t("warehouse.transfer.deleteConfirmBulkWarn")}
