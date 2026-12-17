@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from "svelte";
 	import * as Card from "$lib/components/ui/card/index.js";
 	import * as Select from "$lib/components/ui/select/index.js";
 	import * as Button from "$lib/components/ui/button/index.js";
@@ -6,53 +7,72 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import { t } from "$lib/i18n/index.js";
-	import { defaultPosSettings, formatTransactionId } from "$lib/data/pos.js";
-	import type { PosSettingConfig } from "$lib/types/index.js";
+	import { formatTransactionId } from "$lib/data/pos.js";
+	import { getMasterState } from "$lib/state/master.svelte.js";
+	import {
+		DEFAULT_POS_SETTING_FORM,
+		getPosSettings,
+		isValidTaxPercentage,
+		mapDtoToForm,
+		mapFormToPayload,
+		resetPosSettings,
+		updatePosSettings,
+		type PosDateToken,
+		type PosSettingDto,
+		type PosSettingForm,
+		type PosResetSchedule,
+	} from "$lib/data/pos-setting.js";
 
-	import SettingsIcon from "@lucide/svelte/icons/settings";
 	import CheckIcon from "@lucide/svelte/icons/check";
+	import XIcon from "@lucide/svelte/icons/x";
 	import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
 	import ReceiptIcon from "@lucide/svelte/icons/receipt";
 	import HashIcon from "@lucide/svelte/icons/hash";
-	import CalendarIcon from "@lucide/svelte/icons/calendar";
 	import SlidersHorizontalIcon from "@lucide/svelte/icons/sliders-horizontal";
 	import CopyIcon from "@lucide/svelte/icons/copy";
 	import CheckCheckIcon from "@lucide/svelte/icons/check-check";
 
-	let prefix = $state(defaultPosSettings.prefix);
-	let datePattern = $state<"YYYYMMDD" | "YYMMDD" | "YYYYMM">(
-		defaultPosSettings.datePattern,
+	const master = getMasterState();
+
+	let form = $state<PosSettingForm>({ ...DEFAULT_POS_SETTING_FORM });
+	let baseline = $state<string>(
+		JSON.stringify(mapFormToPayload({ ...DEFAULT_POS_SETTING_FORM })),
 	);
-	let sequenceDigits = $state(defaultPosSettings.sequenceDigits);
-	let separator = $state<"" | "-" | "/">(defaultPosSettings.separator);
-	let counterResetFrequency = $state<
-		"daily" | "monthly" | "yearly" | "never"
-	>(defaultPosSettings.counterResetFrequency);
-	let defaultWarehouse = $state(defaultPosSettings.defaultWarehouse);
-	let defaultTaxRate = $state(defaultPosSettings.defaultTaxRate);
-	let autoPrintReceipt = $state(defaultPosSettings.autoPrintReceipt);
-	let allowManualDiscount = $state(defaultPosSettings.allowManualDiscount);
 
+	let isLoading = $state(true);
+	let isSaving = $state(false);
+	let isResetting = $state(false);
 	let isCopied = $state(false);
-	let toastMessage = $state<string | null>(null);
+	let defaultWarehouseSummary = $state<{ id: string; name: string } | null>(null);
 
-	const warehouseOptions = [
-		"Warehouse A - Central Jakarta",
-		"Warehouse B - East Surabaya",
-		"Warehouse C - West Bandung",
-		"Warehouse D - Semarang Hub",
-	];
+	type ToastType = "success" | "error";
+	let toast = $state<{ type: ToastType; message: string } | null>(null);
+	let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
-	const datePatternItems = [
-		{ value: "YYYYMMDD", label: "YYYYMMDD (e.g. 20261030)" },
-		{ value: "YYMMDD", label: "YYMMDD (e.g. 261030)" },
-		{ value: "YYYYMM", label: "YYYYMM (e.g. 202610)" },
+	const warehouseOptions = $derived.by(() => {
+		const options = master.activeWarehouses.map((warehouse) => ({
+			value: warehouse.id,
+			label: warehouse.name,
+		}));
+		const current = defaultWarehouseSummary;
+		if (current && !options.some((option) => option.value === current.id)) {
+			options.unshift({ value: current.id, label: current.name });
+		}
+		return options;
+	});
+
+	const dateTokenItems: { value: PosDateToken; label: string }[] = [
+		{ value: "YYMMDD", label: t("pos.setting.dateTokenYymmdd") },
+		{ value: "YYYYMMDD", label: t("pos.setting.dateTokenYyyymmdd") },
+		{ value: "YYMM", label: t("pos.setting.dateTokenYymm") },
+		{ value: "YYYYMM", label: t("pos.setting.dateTokenYyyymm") },
+		{ value: "NONE", label: t("pos.setting.dateTokenNone") },
 	];
 
 	const sequenceDigitItems = [
-		{ value: "3", label: "3 Digits (001 - 999)" },
-		{ value: "4", label: "4 Digits (0001 - 9999)" },
-		{ value: "5", label: "5 Digits (00001 - 99999)" },
+		{ value: "4", label: t("pos.setting.sequenceDigits4") },
+		{ value: "5", label: t("pos.setting.sequenceDigits5") },
+		{ value: "6", label: t("pos.setting.sequenceDigits6") },
 	];
 
 	const separatorItems = $derived([
@@ -61,77 +81,128 @@
 		{ value: "/", label: t("pos.setting.separatorSlash") },
 	]);
 
-	const resetFrequencyItems = $derived([
-		{ value: "daily", label: t("pos.setting.resetDaily") },
-		{ value: "monthly", label: t("pos.setting.resetMonthly") },
-		{ value: "yearly", label: t("pos.setting.resetYearly") },
-		{ value: "never", label: t("pos.setting.resetNever") },
-	]);
+	const resetScheduleItems: { value: PosResetSchedule; label: string }[] = [
+		{ value: "DAILY", label: t("pos.setting.resetDaily") },
+		{ value: "MONTHLY", label: t("pos.setting.resetMonthly") },
+		{ value: "YEARLY", label: t("pos.setting.resetYearly") },
+		{ value: "NEVER", label: t("pos.setting.resetNever") },
+	];
 
-	const livePreviewId = $derived.by(() => {
-		const config: PosSettingConfig = {
-			prefix: prefix.trim().toUpperCase() || "ID",
-			datePattern,
-			sequenceDigits: Number(sequenceDigits) || 3,
-			separator,
-			counterResetFrequency,
-			defaultWarehouse,
-			defaultTaxRate,
-			autoPrintReceipt,
-			allowManualDiscount,
-		};
-		return formatTransactionId(config, 1, new Date());
-	});
+	const previewId = $derived(
+		formatTransactionId(
+			{
+				prefix: form.prefix,
+				datePattern: form.dateToken,
+				sequenceDigits: form.sequenceDigits,
+				separator: form.separator,
+			},
+			1,
+			new Date(),
+		),
+	);
 
-	function showToast(msg: string) {
-		toastMessage = msg;
-		setTimeout(() => {
-			if (toastMessage === msg) toastMessage = null;
-		}, 3000);
+	const isDirty = $derived(
+		JSON.stringify(mapFormToPayload(form)) !== baseline,
+	);
+
+	const isTaxValid = $derived(isValidTaxPercentage(form.taxPercentage));
+	const canSave = $derived(
+		!isLoading &&
+			!isSaving &&
+			!isResetting &&
+			isDirty &&
+			isTaxValid &&
+			form.prefix.trim().length > 0,
+	);
+
+	function showToast(type: ToastType, message: string) {
+		if (toastTimer) clearTimeout(toastTimer);
+		toast = { type, message };
+		toastTimer = setTimeout(() => {
+			toast = null;
+			toastTimer = undefined;
+		}, 3200);
 	}
 
-	function handleCopyPreview() {
-		navigator.clipboard.writeText(livePreviewId);
-		isCopied = true;
-		setTimeout(() => {
-			isCopied = false;
-		}, 2000);
-	}
-
-	function handleSaveSettings() {
-		// Save settings to localStorage
-		if (typeof window !== "undefined") {
-			const config: PosSettingConfig = {
-				prefix: prefix.trim().toUpperCase() || "ID",
-				datePattern,
-				sequenceDigits: Number(sequenceDigits) || 3,
-				separator,
-				counterResetFrequency,
-				defaultWarehouse,
-				defaultTaxRate: Number(defaultTaxRate) || 0,
-				autoPrintReceipt,
-				allowManualDiscount,
-			};
-			localStorage.setItem(
-				"cronsyst_pos_settings",
-				JSON.stringify(config),
-			);
+	function resolveErrorMessage(err: unknown, fallback: string): string {
+		if (err instanceof Error && err.message.trim().length > 0) {
+			return err.message;
 		}
-		showToast(t("pos.setting.saveSuccess"));
+		return fallback;
 	}
 
-	function handleResetDefaults() {
-		prefix = defaultPosSettings.prefix;
-		datePattern = defaultPosSettings.datePattern;
-		sequenceDigits = defaultPosSettings.sequenceDigits;
-		separator = defaultPosSettings.separator;
-		counterResetFrequency = defaultPosSettings.counterResetFrequency;
-		defaultWarehouse = defaultPosSettings.defaultWarehouse;
-		defaultTaxRate = defaultPosSettings.defaultTaxRate;
-		autoPrintReceipt = defaultPosSettings.autoPrintReceipt;
-		allowManualDiscount = defaultPosSettings.allowManualDiscount;
-		showToast(t("common.saved"));
+	function applySettings(dto: PosSettingDto) {
+		const nextForm = mapDtoToForm(dto);
+		form = nextForm;
+		baseline = JSON.stringify(mapFormToPayload(nextForm));
+		defaultWarehouseSummary = dto.defaultWarehouse
+			? { id: dto.defaultWarehouse.id, name: dto.defaultWarehouse.name }
+			: null;
 	}
+
+	async function loadSettings() {
+		isLoading = true;
+		try {
+			applySettings(await getPosSettings());
+		} catch (err) {
+			showToast("error", resolveErrorMessage(err, t("pos.setting.loadFailed")));
+		} finally {
+			isLoading = false;
+		}
+	}
+
+	function handlePrefixInput(event: Event) {
+		form.prefix = (event.currentTarget as HTMLInputElement).value
+			.toUpperCase()
+			.replace(/[^A-Z0-9]/g, "")
+			.slice(0, 10);
+	}
+
+	function handleTaxInput(event: Event) {
+		form.taxPercentage = (event.currentTarget as HTMLInputElement).value;
+	}
+
+	async function handleSave() {
+		if (!canSave) return;
+		isSaving = true;
+		try {
+			applySettings(await updatePosSettings(mapFormToPayload(form)));
+			showToast("success", t("pos.setting.saveSuccess"));
+		} catch (err) {
+			showToast("error", resolveErrorMessage(err, t("pos.setting.saveFailed")));
+		} finally {
+			isSaving = false;
+		}
+	}
+
+	async function handleReset() {
+		if (isSaving || isResetting) return;
+		isResetting = true;
+		try {
+			applySettings(await resetPosSettings());
+			showToast("success", t("pos.setting.resetSuccess"));
+		} catch (err) {
+			showToast("error", resolveErrorMessage(err, t("pos.setting.resetFailed")));
+		} finally {
+			isResetting = false;
+		}
+	}
+
+	async function handleCopyPreview() {
+		try {
+			await navigator.clipboard.writeText(previewId);
+			isCopied = true;
+			setTimeout(() => {
+				isCopied = false;
+			}, 2000);
+		} catch {
+			showToast("error", t("pos.setting.copyFailed"));
+		}
+	}
+
+	onMount(() => {
+		void loadSettings();
+	});
 </script>
 
 <svelte:head>
@@ -140,16 +211,26 @@
 
 <div class="space-y-6">
 	<!-- Toast Message -->
-	{#if toastMessage}
+	{#if toast}
 		<div
-			class="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 rounded-xl border border-primary/20 bg-background/95 px-4 py-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-bottom-3"
+			class="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 rounded-xl border bg-background/95 px-4 py-3 text-xs font-medium shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-bottom-3 {toast.type ===
+			'success'
+				? 'border-primary/20 text-foreground'
+				: 'border-destructive/30 text-destructive'}"
 		>
 			<div
-				class="flex size-5 items-center justify-center rounded-full bg-primary/10 text-primary"
+				class="flex size-5 items-center justify-center rounded-full {toast.type ===
+				'success'
+					? 'bg-primary/10 text-primary'
+					: 'bg-destructive/10 text-destructive'}"
 			>
-				<CheckIcon class="size-3" />
+				{#if toast.type === "success"}
+					<CheckIcon class="size-3" />
+				{:else}
+					<XIcon class="size-3" />
+				{/if}
 			</div>
-			<span>{toastMessage}</span>
+			<span>{toast.message}</span>
 		</div>
 	{/if}
 
@@ -173,24 +254,43 @@
 				type="button"
 				variant="outline"
 				size="sm"
-				onclick={handleResetDefaults}
+				onclick={handleReset}
+				disabled={isLoading || isSaving || isResetting}
 				class="h-9 px-3 gap-1.5 text-xs font-medium cursor-pointer"
 			>
 				<RotateCcwIcon class="size-3.5" />
-				<span>{t("pos.setting.resetDefaults")}</span>
+				<span>
+					{isResetting
+						? t("pos.setting.resetting")
+						: t("pos.setting.resetDefaults")}
+				</span>
 			</Button.Root>
 			<Button.Root
 				type="button"
 				variant="default"
 				size="sm"
-				onclick={handleSaveSettings}
-				class="h-9 px-4 gap-1.5 text-xs font-semibold bg-primary text-white hover:bg-primary/90 cursor-pointer shadow-xs"
+				onclick={handleSave}
+				disabled={!canSave}
+				class="h-9 px-4 gap-1.5 text-xs font-semibold bg-primary text-white hover:bg-primary/90 cursor-pointer shadow-xs disabled:cursor-not-allowed"
 			>
 				<CheckIcon class="size-3.5" />
-				<span>{t("pos.setting.saveBtn")}</span>
+				<span>
+					{isSaving ? t("pos.setting.saving") : t("pos.setting.saveBtn")}
+				</span>
 			</Button.Root>
 		</div>
 	</div>
+
+	{#if isLoading}
+		<div
+			class="flex items-center gap-2 rounded-xl border border-border/70 bg-muted/30 px-4 py-3 text-xs text-muted-foreground"
+		>
+			<div
+				class="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent"
+			></div>
+			<span>{t("pos.setting.loading")}</span>
+		</div>
+	{/if}
 
 	<!-- Live Preview Hero Banner -->
 	<div
@@ -205,9 +305,9 @@
 			</span>
 			<div class="flex items-center gap-3">
 				<span
-					class="font-mono text-2xl sm:text-3xl font-extrabold text-foreground tracking-wide"
+					class="font-mono text-2xl sm:text-3xl font-extrabold text-foreground tracking-wide break-all"
 				>
-					{livePreviewId}
+					{previewId}
 				</span>
 				<Button.Root
 					type="button"
@@ -215,7 +315,7 @@
 					size="icon-xs"
 					onclick={handleCopyPreview}
 					class="size-8 rounded-lg hover:bg-primary/15 text-primary cursor-pointer transition-colors"
-					title="Copy sample ID"
+					title={t("pos.setting.copySample")}
 				>
 					{#if isCopied}
 						<CheckCheckIcon class="size-4 text-emerald-600" />
@@ -225,7 +325,7 @@
 				</Button.Root>
 			</div>
 			<p class="text-xs text-muted-foreground">
-				{t("pos.setting.sampleResult")}
+				{t("pos.setting.previewHint")}
 			</p>
 		</div>
 
@@ -238,12 +338,12 @@
 				{t("pos.setting.resetFrequencyLabel")}
 			</span>
 			<span class="font-medium text-xs text-foreground capitalize">
-				{counterResetFrequency}
+				{form.resetSchedule.toLowerCase()}
 			</span>
 		</div>
 	</div>
 
-	<!-- Card 1: Format Transaction ID Configuration -->
+	<!-- Card 1: Transaction ID Format -->
 	<Card.Root
 		class="p-6 rounded-xl border border-border/80 bg-card shadow-xs space-y-5"
 	>
@@ -267,25 +367,26 @@
 				</Label>
 				<Input
 					type="text"
-					bind:value={prefix}
+					value={form.prefix}
+					oninput={handlePrefixInput}
 					placeholder={t("pos.setting.prefixPlaceholder")}
+					maxlength={10}
 					class="h-9 text-xs font-mono uppercase"
 				/>
 				<span class="text-[10px] text-muted-foreground block">
-					Fixed uppercase prefix prepended to all checkout
-					transactions.
+					{t("pos.setting.prefixHint")}
 				</span>
 			</div>
 
-			<!-- Date Token Pattern -->
+			<!-- Date Token -->
 			<div class="space-y-1.5">
 				<Label class="text-xs font-semibold text-foreground">
 					{t("pos.setting.datePatternLabel")}
 				</Label>
 				<Select.Root
 					type="single"
-					bind:value={datePattern}
-					items={datePatternItems}
+					bind:value={form.dateToken}
+					items={dateTokenItems}
 				>
 					<Select.Trigger
 						class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs"
@@ -295,7 +396,7 @@
 						/>
 					</Select.Trigger>
 					<Select.Content>
-						{#each datePatternItems as opt}
+						{#each dateTokenItems as opt}
 							<Select.Item value={opt.value} label={opt.label}>
 								{opt.label}
 							</Select.Item>
@@ -314,8 +415,9 @@
 				</Label>
 				<Select.Root
 					type="single"
-					value={String(sequenceDigits)}
-					onValueChange={(val) => (sequenceDigits = Number(val))}
+					value={String(form.sequenceDigits)}
+					onValueChange={(value) =>
+						(form.sequenceDigits = Number(value) || 5)}
 					items={sequenceDigitItems}
 				>
 					<Select.Trigger
@@ -345,9 +447,9 @@
 				</Label>
 				<Select.Root
 					type="single"
-					value={separator === "" ? "none" : separator}
-					onValueChange={(val) =>
-						(separator = val === "none" ? "" : (val as "-" | "/"))}
+					value={form.separator === "" ? "none" : form.separator}
+					onValueChange={(value) =>
+						(form.separator = !value || value === "none" ? "" : value)}
 					items={separatorItems}
 				>
 					<Select.Trigger
@@ -377,8 +479,8 @@
 				</Label>
 				<Select.Root
 					type="single"
-					bind:value={counterResetFrequency}
-					items={resetFrequencyItems}
+					bind:value={form.resetSchedule}
+					items={resetScheduleItems}
 				>
 					<Select.Trigger
 						class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs"
@@ -388,7 +490,7 @@
 						/>
 					</Select.Trigger>
 					<Select.Content>
-						{#each resetFrequencyItems as opt}
+						{#each resetScheduleItems as opt}
 							<Select.Item value={opt.value} label={opt.label}>
 								{opt.label}
 							</Select.Item>
@@ -399,7 +501,7 @@
 		</div>
 	</Card.Root>
 
-	<!-- Card 2: General Cashier Preferences -->
+	<!-- Card 2: Cashier & Register Preferences -->
 	<Card.Root
 		class="p-6 rounded-xl border border-border/80 bg-card shadow-xs space-y-5"
 	>
@@ -417,17 +519,15 @@
 
 		<div class="space-y-4 text-xs">
 			<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+				<!-- Default POS Warehouse -->
 				<div class="space-y-1.5">
 					<Label class="text-xs font-semibold text-foreground">
 						{t("pos.setting.defaultWarehouse")}
 					</Label>
 					<Select.Root
 						type="single"
-						bind:value={defaultWarehouse}
-						items={warehouseOptions.map((w) => ({
-							value: w,
-							label: w,
-						}))}
+						bind:value={form.warehouseId}
+						items={warehouseOptions}
 					>
 						<Select.Trigger
 							class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs"
@@ -437,15 +537,25 @@
 							/>
 						</Select.Trigger>
 						<Select.Content>
-							{#each warehouseOptions as w}
-								<Select.Item value={w} label={w}
-									>{w}</Select.Item
-								>
-							{/each}
+							{#if warehouseOptions.length === 0}
+								<Select.Item value="__none__" label="—" disabled>
+									—
+								</Select.Item>
+							{:else}
+								{#each warehouseOptions as warehouse}
+									<Select.Item
+										value={warehouse.value}
+										label={warehouse.label}
+									>
+										{warehouse.label}
+									</Select.Item>
+								{/each}
+							{/if}
 						</Select.Content>
 					</Select.Root>
 				</div>
 
+				<!-- Default Tax / PPN -->
 				<div class="space-y-1.5">
 					<Label class="text-xs font-semibold text-foreground">
 						{t("pos.setting.taxRate")}
@@ -455,7 +565,10 @@
 							type="number"
 							min="0"
 							max="100"
-							bind:value={defaultTaxRate}
+							step="0.01"
+							value={form.taxPercentage}
+							oninput={handleTaxInput}
+							aria-invalid={!isTaxValid}
 							class="h-9 text-xs pr-8"
 						/>
 						<span
@@ -464,12 +577,17 @@
 							%
 						</span>
 					</div>
+					{#if !isTaxValid}
+						<span class="text-[10px] text-destructive block">
+							{t("pos.setting.taxInvalid")}
+						</span>
+					{/if}
 				</div>
 			</div>
 
 			<!-- Switch: Auto-print Receipt -->
 			<div
-				class="flex items-center justify-between p-3.5 rounded-lg border border-border/70 bg-muted/20"
+				class="flex items-center justify-between gap-3 p-3.5 rounded-lg border border-border/70 bg-muted/20"
 			>
 				<div>
 					<span class="text-xs font-semibold text-foreground block">
@@ -479,16 +597,12 @@
 						{t("pos.setting.autoPrintDesc")}
 					</span>
 				</div>
-				<Switch
-					checked={autoPrintReceipt}
-					onCheckedChange={(checked: boolean) =>
-						(autoPrintReceipt = checked)}
-				/>
+				<Switch bind:checked={form.autoPrintReceipt} />
 			</div>
 
 			<!-- Switch: Allow Manual Discount -->
 			<div
-				class="flex items-center justify-between p-3.5 rounded-lg border border-border/70 bg-muted/20"
+				class="flex items-center justify-between gap-3 p-3.5 rounded-lg border border-border/70 bg-muted/20"
 			>
 				<div>
 					<span class="text-xs font-semibold text-foreground block">
@@ -498,12 +612,9 @@
 						{t("pos.setting.allowDiscountDesc")}
 					</span>
 				</div>
-				<Switch
-					checked={allowManualDiscount}
-					onCheckedChange={(checked: boolean) =>
-						(allowManualDiscount = checked)}
-				/>
+				<Switch bind:checked={form.allowManualItemDiscount} />
 			</div>
 		</div>
 	</Card.Root>
 </div>
+
