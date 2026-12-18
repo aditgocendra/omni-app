@@ -874,7 +874,27 @@
 			"allowDiscountDesc": "Memungkinkan kasir memasukkan diskon nominal atau persentase langsung.",
 			"saveBtn": "Simpan Pengaturan POS",
 			"saveSuccess": "Pengaturan POS berhasil disimpan!",
-			"resetDefaults": "Kembalikan ke Default"
+			"resetDefaults": "Kembalikan ke Default",
+			"resetSuccess": "Pengaturan POS dikembalikan ke default.",
+			"resetFailed": "Gagal mengembalikan pengaturan POS ke default.",
+			"saveFailed": "Gagal menyimpan pengaturan POS.",
+			"loadFailed": "Gagal memuat pengaturan POS.",
+			"loading": "Memuat pengaturan POS...",
+			"saving": "Menyimpan...",
+			"resetting": "Mengatur ulang...",
+			"copySample": "Salin contoh ID",
+			"copyFailed": "Gagal menyalin contoh ID.",
+			"previewHint": "Preview real-time dari format di atas.",
+			"dateTokenYymmdd": "YYMMDD (contoh 261215)",
+			"dateTokenYyyymmdd": "YYYYMMDD (contoh 20261215)",
+			"dateTokenYymm": "YYMM (contoh 2612)",
+			"dateTokenYyyymm": "YYYYMM (contoh 202612)",
+			"dateTokenNone": "NONE (tanpa tanggal)",
+			"sequenceDigits4": "4 Digit (0001 - 9999)",
+			"sequenceDigits5": "5 Digit (00001 - 99999)",
+			"sequenceDigits6": "6 Digit (000001 - 999999)",
+			"taxInvalid": "Persentase pajak harus antara 0 dan 100.",
+			"prefixHint": "Hanya huruf kapital dan angka."
 		}
 	},
 	"cashier": {

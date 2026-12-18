@@ -874,7 +874,27 @@
 			"allowDiscountDesc": "Enables cashiers to enter ad-hoc percentage or nominal discounts.",
 			"saveBtn": "Save POS Settings",
 			"saveSuccess": "POS Settings saved successfully!",
-			"resetDefaults": "Reset to Defaults"
+			"resetDefaults": "Reset to Defaults",
+			"resetSuccess": "POS settings reset to defaults.",
+			"resetFailed": "Failed to reset POS settings.",
+			"saveFailed": "Failed to save POS settings.",
+			"loadFailed": "Failed to load POS settings.",
+			"loading": "Loading POS settings...",
+			"saving": "Saving...",
+			"resetting": "Resetting...",
+			"copySample": "Copy sample ID",
+			"copyFailed": "Failed to copy the sample ID.",
+			"previewHint": "Live preview generated from the format above.",
+			"dateTokenYymmdd": "YYMMDD (e.g. 261215)",
+			"dateTokenYyyymmdd": "YYYYMMDD (e.g. 20261215)",
+			"dateTokenYymm": "YYMM (e.g. 2612)",
+			"dateTokenYyyymm": "YYYYMM (e.g. 202612)",
+			"dateTokenNone": "NONE (no date stamp)",
+			"sequenceDigits4": "4 Digits (0001 - 9999)",
+			"sequenceDigits5": "5 Digits (00001 - 99999)",
+			"sequenceDigits6": "6 Digits (000001 - 999999)",
+			"taxInvalid": "Tax percentage must be between 0 and 100.",
+			"prefixHint": "Uppercase letters and numbers only."
 		}
 	},
 	"cashier": {
