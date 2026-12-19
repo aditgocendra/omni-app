@@ -1,138 +1,203 @@
 <script lang="ts">
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
 	import * as Button from "$lib/components/ui/button/index.js";
-	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import * as Select from "$lib/components/ui/select/index.js";
+	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
-	import { Label } from "$lib/components/ui/label/index.js";
-	import { Textarea } from "$lib/components/ui/textarea/index.js";
 	import {
 		DataTable,
-		ConfirmDialog,
 		type DataTableColumn,
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
-	import type {
-		PosTransactionRecord,
-		PaymentMethod,
-	} from "$lib/types/index.js";
-	import { initialPosTransactions } from "$lib/data/pos.js";
+	import { getMasterState } from "$lib/state/master.svelte";
+	import {
+		formatRupiah,
+		getPosTransactionById,
+		getPosTransactions,
+		PosCashierServiceError,
+		toNumber,
+		type PosTransactionDetail,
+		type PosTransactionListItem,
+		type PosTransactionsMeta,
+	} from "$lib/data/pos-cashier.js";
 
 	import StoreIcon from "@lucide/svelte/icons/store";
 	import SearchIcon from "@lucide/svelte/icons/search";
 	import EllipsisVerticalIcon from "@lucide/svelte/icons/ellipsis-vertical";
 	import EyeIcon from "@lucide/svelte/icons/eye";
-	import PencilIcon from "@lucide/svelte/icons/pencil";
-	import Trash2Icon from "@lucide/svelte/icons/trash-2";
+	import PrinterIcon from "@lucide/svelte/icons/printer";
 	import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
 	import CalendarIcon from "@lucide/svelte/icons/calendar";
 	import XIcon from "@lucide/svelte/icons/x";
 	import CheckIcon from "@lucide/svelte/icons/check";
-	import ReceiptIcon from "@lucide/svelte/icons/receipt";
-	import CreditCardIcon from "@lucide/svelte/icons/credit-card";
-	import PackageIcon from "@lucide/svelte/icons/package";
 
-	// Initial dataset
-	let transactions = $state<PosTransactionRecord[]>([
-		...initialPosTransactions,
-	]);
+	type SortDirection = "asc" | "desc" | "none";
+	type PosTransactionRow = PosTransactionListItem & { totalQty?: number };
 
-	// Filter, Sort & Pagination states
+	// Server-side table state
+	let items = $state<PosTransactionListItem[]>([]);
+	let meta = $state<PosTransactionsMeta>({
+		page: 1,
+		limit: 10,
+		total: 0,
+		totalPages: 0,
+	});
+	let isLoading = $state(true);
+	let loadRequestId = 0;
+
+	let page = $state(1);
+	let limit = $state(10);
 	let searchQuery = $state("");
-	let selectedWarehouse = $state("all");
+	let debouncedSearch = $state("");
+	let selectedWarehouseId = $state("all");
 	let sortKey = $state<string | null>("date");
-	let sortDirection = $state<"asc" | "desc" | "none">("desc");
-	let currentPage = $state(1);
-	let pageSize = $state(10);
-	let selectedIds = $state<(string | number)[]>([]);
+	let sortDirection = $state<SortDirection>("desc");
+	let sortOrder = $state<"asc" | "desc">("desc");
 
-	// Dialog states
-	let isDetailModalOpen = $state(false);
-	let isEditModalOpen = $state(false);
-	let isDeleteModalOpen = $state(false);
-	let isBulkDeleteModalOpen = $state(false);
-
-	let selectedTransaction = $state<PosTransactionRecord | null>(null);
-	let transactionToDelete = $state<PosTransactionRecord | null>(null);
-
-	// Edit Form states
-	let editWarehouse = $state("");
-	let editPaymentMethod = $state<PaymentMethod>("Cash");
-	let editNotes = $state("");
+	// Receipt detail modal state
+	let isDetailOpen = $state(false);
+	let isLoadingDetail = $state(false);
+	let detailTransaction = $state<PosTransactionDetail | null>(null);
+	let detailRequestId = 0;
 
 	// Toast state
 	let toastMessage = $state<string | null>(null);
+	let toastVariant = $state<"success" | "error">("success");
+	let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-	const warehouseOptions = [
-		"Warehouse A - Central Jakarta",
-		"Warehouse B - East Surabaya",
-		"Warehouse C - West Bandung",
-		"Warehouse D - Semarang Hub",
-	];
+	// Debounce bookkeeping
+	let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let hasSearchEffectRun = false;
+	let skipNextSearchDebounce = false;
 
-	const paymentMethods: PaymentMethod[] = [
-		"Cash",
-		"QRIS",
-		"Debit Card",
-		"Credit Card",
-	];
+	const warehouseOptions = $derived(
+		getMasterState().activeWarehouses.map((warehouse) => ({
+			value: warehouse.id,
+			label: `${warehouse.code} - ${warehouse.name}`,
+		})),
+	);
 
 	const warehouseFilterItems = $derived([
 		{ value: "all", label: t("pos.transaction.filterWarehouse") },
-		...warehouseOptions.map((w) => ({ value: w, label: w })),
+		...warehouseOptions,
 	]);
 
-	function showToast(msg: string) {
-		toastMessage = msg;
-		setTimeout(() => {
-			if (toastMessage === msg) toastMessage = null;
-		}, 3000);
-	}
-
-	function formatDateOnly(dateStr: string): string {
-		if (!dateStr) return "-";
-		return dateStr.split(" ")[0];
-	}
-
-	function parseDate(dateStr: string): number {
-		// Format: "DD/MM/YYYY" or "DD/MM/YYYY HH:mm"
-		const [datePart, timePart] = dateStr.split(" ");
-		if (!datePart) return 0;
-		const parts = datePart.split("/");
-		if (parts.length === 3) {
-			const day = parseInt(parts[0], 10);
-			const month = parseInt(parts[1], 10) - 1;
-			const year = parseInt(parts[2], 10);
-			let hour = 0;
-			let min = 0;
-			if (timePart) {
-				const timeTokens = timePart.split(":");
-				hour = parseInt(timeTokens[0], 10) || 0;
-				min = parseInt(timeTokens[1], 10) || 0;
-			}
-			return new Date(year, month, day, hour, min).getTime();
-		}
-		return 0;
-	}
-
-	function formatRupiah(amount?: number): string {
-		if (amount == null) return "-";
-		return new Intl.NumberFormat("id-ID", {
-			style: "currency",
-			currency: "IDR",
-			minimumFractionDigits: 0,
-		}).format(amount);
-	}
-
-	$effect(() => {
-		searchQuery;
-		selectedWarehouse;
-		currentPage = 1;
-		selectedIds = [];
+	const dateFormatter = new Intl.DateTimeFormat("id-ID", {
+		day: "2-digit",
+		month: "2-digit",
+		year: "numeric",
 	});
 
-	// Table Columns configuration (Sorting on Date)
-	const columns = $derived<DataTableColumn<PosTransactionRecord>[]>([
+	function formatTransactionDate(value: string): string {
+		if (!value) return "-";
+		const date = new Date(value);
+		if (Number.isNaN(date.getTime())) return "-";
+		return dateFormatter.format(date);
+	}
+
+	const dateTimeFormatter = new Intl.DateTimeFormat("id-ID", {
+		day: "2-digit",
+		month: "2-digit",
+		year: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+
+	function formatReceiptDate(value: string): string {
+		if (!value) return "-";
+		const date = new Date(value);
+		if (Number.isNaN(date.getTime())) return "-";
+		return dateTimeFormatter.format(date);
+	}
+
+	function showToast(message: string, variant: "success" | "error" = "success") {
+		toastMessage = message;
+		toastVariant = variant;
+		if (toastTimer) clearTimeout(toastTimer);
+		toastTimer = setTimeout(() => {
+			if (toastMessage === message) toastMessage = null;
+		}, 3200);
+	}
+
+	// Debounce search 300ms; skip first run to avoid double fetch on mount
+	$effect(() => {
+		const query = searchQuery;
+		if (!hasSearchEffectRun) {
+			hasSearchEffectRun = true;
+			return;
+		}
+		if (skipNextSearchDebounce) {
+			skipNextSearchDebounce = false;
+			return;
+		}
+		if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+		searchDebounceTimer = setTimeout(() => {
+			searchDebounceTimer = null;
+			debouncedSearch = query.trim();
+			page = 1;
+		}, 300);
+		return () => {
+			if (searchDebounceTimer) {
+				clearTimeout(searchDebounceTimer);
+				searchDebounceTimer = null;
+			}
+		};
+	});
+
+	// Changing warehouse or page size resets to the first page
+	$effect(() => {
+		selectedWarehouseId;
+		limit;
+		page = 1;
+	});
+
+	// Single fetch per batch of dependency changes
+	$effect(() => {
+		const params = {
+			page,
+			limit,
+			search: debouncedSearch.trim(),
+			warehouseId:
+				selectedWarehouseId === "all" ? undefined : selectedWarehouseId,
+			sortOrder,
+		};
+		void loadTransactions(params);
+	});
+
+	async function loadTransactions(params: {
+		page: number;
+		limit: number;
+		search: string;
+		warehouseId?: string;
+		sortOrder: string;
+	}) {
+		const requestId = ++loadRequestId;
+		isLoading = true;
+		try {
+			const response = await getPosTransactions({
+				page: params.page,
+				limit: params.limit,
+				search: params.search || undefined,
+				warehouseId: params.warehouseId,
+				sortOrder: params.sortOrder,
+			});
+			if (requestId !== loadRequestId) return;
+			items = response.items;
+			meta = response.meta;
+		} catch (error) {
+			if (requestId !== loadRequestId) return;
+			const message =
+				error instanceof PosCashierServiceError
+					? error.message
+					: "Gagal memuat riwayat transaksi POS.";
+			showToast(message, "error");
+		} finally {
+			if (requestId === loadRequestId) isLoading = false;
+		}
+	}
+
+	// Table Columns configuration (server-side, only DATE is sortable)
+	const columns = $derived<DataTableColumn<PosTransactionListItem>[]>([
 		{
 			id: "transactionId",
 			header: t("pos.transaction.colTransactionId"),
@@ -141,7 +206,6 @@
 			id: "date",
 			header: t("pos.transaction.colDate"),
 			sortable: true,
-			accessorFn: (row: PosTransactionRecord) => parseDate(row.date),
 		},
 		{
 			id: "qty",
@@ -160,117 +224,57 @@
 		},
 	]);
 
-	// Filtered & Sorted Records
-	const filteredTransactions = $derived.by(() => {
-		return transactions.filter((t) => {
-			const q = searchQuery.toLowerCase().trim();
-			const matchSearch =
-				!q ||
-				t.transactionId.toLowerCase().includes(q) ||
-				t.cashierName.toLowerCase().includes(q) ||
-				(t.notes && t.notes.toLowerCase().includes(q));
-
-			const matchWarehouse =
-				selectedWarehouse === "all" ||
-				t.warehouse === selectedWarehouse;
-
-			return matchSearch && matchWarehouse;
-		});
-	});
-
-	const sortedTransactions = $derived.by(() => {
-		if (!sortKey || sortDirection === "none") return filteredTransactions;
-
-		return [...filteredTransactions].sort((a, b) => {
-			if (sortKey === "date") {
-				const valA = parseDate(a.date);
-				const valB = parseDate(b.date);
-				return sortDirection === "asc" ? valA - valB : valB - valA;
-			}
-			return 0;
-		});
-	});
-
-	function handleSort(key: string, direction: "asc" | "desc" | "none") {
-		sortKey = key;
-		sortDirection = direction;
+	function handleSort(_key: string, direction: SortDirection) {
+		const normalized = direction === "none" ? "asc" : direction;
+		sortKey = "date";
+		sortDirection = normalized;
+		sortOrder = normalized;
+		page = 1;
 	}
 
 	function handleResetFilters() {
+		if (searchDebounceTimer) {
+			clearTimeout(searchDebounceTimer);
+			searchDebounceTimer = null;
+		}
+		if (searchQuery.trim().length > 0) skipNextSearchDebounce = true;
 		searchQuery = "";
-		selectedWarehouse = "all";
+		debouncedSearch = "";
+		selectedWarehouseId = "all";
 		sortKey = "date";
 		sortDirection = "desc";
+		sortOrder = "desc";
+		page = 1;
 		showToast(t("pos.transaction.resetFiltersNotice"));
 	}
 
-	// Action Handlers
-	function openDetail(trx: PosTransactionRecord) {
-		selectedTransaction = trx;
-		isDetailModalOpen = true;
+	// Fetch the full transaction receipt and open the detail modal.
+	async function handleViewDetail(row: PosTransactionListItem) {
+		const requestId = ++detailRequestId;
+		isLoadingDetail = true;
+		try {
+			const detail = await getPosTransactionById(row.id);
+			if (requestId !== detailRequestId) return;
+			detailTransaction = detail;
+			isDetailOpen = true;
+		} catch (error) {
+			if (requestId !== detailRequestId) return;
+			const message =
+				error instanceof PosCashierServiceError
+					? error.message
+					: "Gagal memuat detail transaksi POS.";
+			showToast(message, "error");
+		} finally {
+			if (requestId === detailRequestId) isLoadingDetail = false;
+		}
 	}
 
-	function openEdit(trx: PosTransactionRecord) {
-		selectedTransaction = trx;
-		editWarehouse = trx.warehouse;
-		editPaymentMethod = trx.paymentMethod;
-		editNotes = trx.notes || "";
-		isEditModalOpen = true;
+	function handlePrintReceipt() {
+		window.print();
 	}
 
-	function handleSaveEdit() {
-		if (!selectedTransaction) return;
-
-		transactions = transactions.map((t) =>
-			t.id === selectedTransaction?.id
-				? {
-						...t,
-						warehouse: editWarehouse,
-						paymentMethod: editPaymentMethod,
-						notes: editNotes.trim(),
-					}
-				: t,
-		);
-
-		isEditModalOpen = false;
-		showToast(
-			t("pos.transaction.transactionUpdated", {
-				id: selectedTransaction.transactionId,
-			}),
-		);
-	}
-
-	function handleOpenDelete(trx: PosTransactionRecord) {
-		transactionToDelete = trx;
-		isDeleteModalOpen = true;
-	}
-
-	function handleConfirmDelete() {
-		if (!transactionToDelete) return;
-		const deletedId = transactionToDelete.transactionId;
-		transactions = transactions.filter(
-			(t) => t.id !== transactionToDelete?.id,
-		);
-		selectedIds = selectedIds.filter(
-			(id) => id !== transactionToDelete?.id,
-		);
-		showToast(t("pos.transaction.transactionDeleted", { id: deletedId }));
-		isDeleteModalOpen = false;
-		transactionToDelete = null;
-	}
-
-	function handleOpenBulkDelete(ids?: (string | number)[]) {
-		if (ids && ids.length > 0) selectedIds = ids;
-		if (selectedIds.length === 0) return;
-		isBulkDeleteModalOpen = true;
-	}
-
-	function handleConfirmBulkDelete() {
-		const count = selectedIds.length;
-		transactions = transactions.filter((t) => !selectedIds.includes(t.id));
-		selectedIds = [];
-		isBulkDeleteModalOpen = false;
-		showToast(t("pos.transaction.bulkDeleted", { count }));
+	function getTotalQty(row: PosTransactionListItem): number {
+		return (row as PosTransactionRow).totalQty ?? 0;
 	}
 </script>
 
@@ -282,10 +286,15 @@
 	<!-- Toast Message -->
 	{#if toastMessage}
 		<div
-			class="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 rounded-xl border border-primary/20 bg-background/95 px-4 py-3 text-xs font-medium text-foreground shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-bottom-3"
+			class="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 rounded-xl border bg-background/95 px-4 py-3 text-xs font-medium shadow-lg backdrop-blur-md transition-all animate-in fade-in slide-in-from-bottom-3 {toastVariant === 'error'
+				? 'border-red-500/30 text-red-600'
+				: 'border-primary/20 text-foreground'}"
 		>
 			<div
-				class="flex size-5 items-center justify-center rounded-full bg-primary/10 text-primary"
+				class="flex size-5 items-center justify-center rounded-full {toastVariant ===
+				'error'
+					? 'bg-red-500/10 text-red-600'
+					: 'bg-primary/10 text-primary'}"
 			>
 				<CheckIcon class="size-3" />
 			</div>
@@ -352,7 +361,7 @@
 			<div class="w-full sm:w-64">
 				<Select.Root
 					type="single"
-					bind:value={selectedWarehouse}
+					bind:value={selectedWarehouseId}
 					items={warehouseFilterItems}
 				>
 					<Select.Trigger
@@ -388,20 +397,19 @@
 
 	<!-- Data Table Section -->
 	<DataTable
-		data={sortedTransactions}
+		data={items}
 		{columns}
-		selectable={true}
-		{selectedIds}
-		onSelectionChange={(ids) => (selectedIds = ids)}
-		onBulkDelete={handleOpenBulkDelete}
-		{sortKey}
-		{sortDirection}
-		onSort={handleSort}
-		bind:page={currentPage}
-		bind:perPage={pageSize}
+		manualPagination={true}
+		totalCount={meta.total}
+		loading={isLoading}
+		bind:page
+		bind:perPage={limit}
 		perPageOptions={[10, 20, 50, 100]}
+		bind:sortKey
+		bind:sortDirection
+		onSort={handleSort}
 		emptyMessage={t("pos.transaction.emptyState")}
-		tableClass="w-full border-collapse"
+		selectable={false}
 	>
 		{#snippet cell({ item, column })}
 			{#if column.id === "transactionId"}
@@ -410,12 +418,12 @@
 						<span
 							class="font-mono text-xs font-semibold text-foreground tracking-tight block truncate"
 						>
-							{item.transactionId}
+							{item.code}
 						</span>
 						<span
 							class="text-[11px] text-muted-foreground block truncate"
 						>
-							{item.warehouse}
+							{item.warehouse.name}
 						</span>
 					</div>
 				</div>
@@ -424,24 +432,39 @@
 					class="flex items-center gap-1.5 text-xs text-muted-foreground"
 				>
 					<CalendarIcon class="size-3.5 shrink-0 opacity-70" />
-					<span class="font-mono text-foreground font-medium"
-						>{formatDateOnly(item.date)}</span
-					>
+					<span class="font-mono text-foreground font-medium">
+						{formatTransactionDate(item.createdAt)}
+					</span>
 				</div>
 			{:else if column.id === "qty"}
 				<div
 					class="inline-flex items-center gap-1.5 font-semibold text-xs text-foreground bg-muted/60 px-2.5 py-1 rounded-md"
 				>
-					{item.qty}
-					{t("pos.transaction.unit")}
+					<span>{getTotalQty(item)}</span>
+					<span
+						>{getTotalQty(item) === 1 ? "item" : "items"}</span
+					>
 				</div>
 			{:else if column.id === "totalPayment"}
 				<div class="text-right">
 					<span class="font-mono text-xs font-bold text-foreground">
-						{formatRupiah(item.totalPayment)}
+						{formatRupiah(item.totalAmount)}
 					</span>
-					<span class="block text-[10px] text-muted-foreground">
-						{item.paymentMethod}
+					<span
+						class="flex items-center justify-end gap-1 text-[10px] text-muted-foreground"
+					>
+						<span
+							>{item.paymentMethod === "QRIS"
+								? "QRIS"
+								: "Cash"}</span
+						>
+						{#if item.status === "VOIDED"}
+							<span
+								class="inline-flex items-center rounded-full bg-red-500/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-red-600"
+							>
+								VOIDED
+							</span>
+						{/if}
 					</span>
 				</div>
 			{:else if column.id === "actions"}
@@ -453,35 +476,23 @@
 						>
 							<EllipsisVerticalIcon class="size-4" />
 						</DropdownMenu.Trigger>
-						<DropdownMenu.Content
-							align="end"
-							class="w-36 p-1 text-xs"
-						>
+						<DropdownMenu.Content align="end" class="w-40 p-1 text-xs">
 							<DropdownMenu.Item
-								onclick={() => openDetail(item)}
+								onclick={() => handleViewDetail(item)}
+								disabled={isLoadingDetail}
 								class="flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-muted cursor-pointer text-xs"
 							>
-								<EyeIcon
-									class="size-3.5 text-muted-foreground"
-								/>
-								<span>{t("pos.transaction.actionDetail")}</span>
-							</DropdownMenu.Item>
-							<DropdownMenu.Item
-								onclick={() => openEdit(item)}
-								class="flex items-center gap-2 px-2.5 py-1.5 rounded-md hover:bg-muted cursor-pointer text-xs"
-							>
-								<PencilIcon
-									class="size-3.5 text-muted-foreground"
-								/>
-								<span>{t("pos.transaction.actionEdit")}</span>
-							</DropdownMenu.Item>
-							<DropdownMenu.Separator />
-							<DropdownMenu.Item
-								onclick={() => handleOpenDelete(item)}
-								class="flex items-center gap-2 px-2.5 py-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer text-xs"
-							>
-								<Trash2Icon class="size-3.5" />
-								<span>{t("pos.transaction.actionDelete")}</span>
+								{#if isLoadingDetail}
+									<span
+										class="size-3.5 animate-spin rounded-full border-2 border-muted-foreground/30 border-t-muted-foreground"
+									></span>
+									<span>Memuat...</span>
+								{:else}
+									<EyeIcon
+										class="size-3.5 text-muted-foreground"
+									/>
+									<span>{t("pos.transaction.actionDetail")}</span>
+								{/if}
 							</DropdownMenu.Item>
 						</DropdownMenu.Content>
 					</DropdownMenu.Root>
@@ -489,337 +500,200 @@
 			{/if}
 		{/snippet}
 	</DataTable>
-</div>
 
-<!-- Transaction Detail Modal -->
-<Dialog.Root bind:open={isDetailModalOpen}>
-	<Dialog.Content class="max-w-xl p-6 sm:rounded-2xl">
-		<Dialog.Header>
-			<Dialog.Title
-				class="font-heading text-lg font-bold flex items-center gap-2"
-			>
-				<ReceiptIcon class="size-5 text-primary" />
-				<span>{t("pos.transaction.detailTitle")}</span>
-			</Dialog.Title>
-			<Dialog.Description class="text-xs text-muted-foreground">
-				{t("pos.transaction.detailDesc", {
-					id: selectedTransaction?.transactionId || "",
-				})}
-			</Dialog.Description>
-		</Dialog.Header>
-
-		{#if selectedTransaction}
-			<div class="space-y-4 my-2 text-xs">
-				<!-- Meta Info Grid -->
-				<div
-					class="grid grid-cols-2 gap-3 p-3.5 rounded-xl border border-border/70 bg-muted/20"
-				>
-					<div>
-						<span
-							class="text-[10px] uppercase font-semibold text-muted-foreground block"
-						>
-							{t("pos.transaction.colTransactionId")}
-						</span>
-						<span
-							class="font-mono font-bold text-sm text-foreground"
-						>
-							{selectedTransaction.transactionId}
-						</span>
-					</div>
-					<div>
-						<span
-							class="text-[10px] uppercase font-semibold text-muted-foreground block"
-						>
-							{t("pos.transaction.colDate")}
-						</span>
-						<span class="font-mono text-xs text-foreground">
-							{formatDateOnly(selectedTransaction.date)}
-						</span>
-					</div>
-					<div>
-						<span
-							class="text-[10px] uppercase font-semibold text-muted-foreground block"
-						>
-							{t("pos.transaction.warehouse")}
-						</span>
-						<span class="text-xs text-foreground font-medium">
-							{selectedTransaction.warehouse}
-						</span>
-					</div>
-					<div>
-						<span
-							class="text-[10px] uppercase font-semibold text-muted-foreground block"
-						>
-							{t("pos.transaction.cashier")}
-						</span>
-						<span class="text-xs text-foreground font-medium">
-							{selectedTransaction.cashierName}
-						</span>
-					</div>
-					<div>
-						<span
-							class="text-[10px] uppercase font-semibold text-muted-foreground block"
-						>
-							{t("pos.transaction.paymentMethod")}
-						</span>
-						<span
-							class="inline-flex items-center gap-1 font-semibold text-primary"
-						>
-							<CreditCardIcon class="size-3" />
-							{selectedTransaction.paymentMethod}
-						</span>
-					</div>
-					<div>
-						<span
-							class="text-[10px] uppercase font-semibold text-muted-foreground block"
-						>
-							{t("pos.transaction.colTotalPayment")}
-						</span>
-						<span class="font-mono font-bold text-sm text-primary">
-							{formatRupiah(selectedTransaction.totalPayment)}
-						</span>
-					</div>
-				</div>
-
-				<!-- Items Purchased Table -->
-				<div>
-					<Label
-						class="text-xs font-semibold text-foreground mb-2 block"
-					>
-						{t("pos.transaction.itemsPurchased")} ({selectedTransaction
-							.items.length})
-					</Label>
-					<div
-						class="rounded-lg border border-border/70 divide-y divide-border/60 overflow-hidden"
-					>
-						{#each selectedTransaction.items as itm}
-							<div
-								class="flex items-center justify-between p-2.5 bg-background"
+	<!-- Receipt Detail Modal -->
+	<Dialog.Root bind:open={isDetailOpen}>
+		<Dialog.Content class="sm:max-w-md p-0 gap-0 overflow-hidden">
+			{#if detailTransaction}
+				<div class="receipt-print-area max-h-[75vh] overflow-y-auto">
+					<Dialog.Header class="border-b px-5 py-4">
+						<div class="flex items-start justify-between gap-3">
+							<div class="min-w-0">
+								<Dialog.Title class="text-sm font-bold text-foreground">
+									Struk Transaksi
+								</Dialog.Title>
+								<Dialog.Description
+									class="mt-1 font-mono text-xs text-muted-foreground"
+								>
+									{detailTransaction.code}
+								</Dialog.Description>
+							</div>
+							<span
+								class="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wide {detailTransaction.status ===
+								'VOIDED'
+									? 'bg-red-500/10 text-red-600'
+									: 'bg-emerald-500/10 text-emerald-600'}"
 							>
-								<div class="flex items-center gap-2.5 min-w-0">
-									<div
-										class="size-9 rounded-md border border-border/80 bg-muted/40 overflow-hidden flex items-center justify-center shrink-0"
-									>
-										{#if itm.image}
-											<img
-												src={itm.image}
-												alt={itm.name}
-												class="size-full object-cover"
-											/>
-										{:else}
-											<PackageIcon
-												class="size-4 text-muted-foreground"
-											/>
-										{/if}
-									</div>
-									<div class="min-w-0">
-										<p
-											class="font-medium text-xs text-foreground truncate"
-										>
-											{itm.name}
-										</p>
-										<p
-											class="font-mono text-[10px] text-muted-foreground"
-										>
-											{itm.sku}
-										</p>
-									</div>
-								</div>
-								<div class="text-right shrink-0">
-									<p
-										class="font-mono font-medium text-xs text-foreground"
-									>
-										{formatRupiah(itm.total)}
+								{detailTransaction.status}
+							</span>
+						</div>
+
+						<div class="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px]">
+							<div>
+								<span class="block text-muted-foreground">Tanggal</span>
+								<span class="font-mono font-medium text-foreground">
+									{formatReceiptDate(detailTransaction.createdAt)}
+								</span>
+							</div>
+							<div>
+								<span class="block text-muted-foreground">Gudang</span>
+								<span class="block truncate font-medium text-foreground">
+									{detailTransaction.warehouse.name}
+								</span>
+							</div>
+							<div class="col-span-2">
+								<span class="block text-muted-foreground">Kasir</span>
+								<span class="block truncate font-medium text-foreground">
+									{detailTransaction.cashier.fullName ??
+										detailTransaction.cashier.username}
+								</span>
+							</div>
+						</div>
+					</Dialog.Header>
+
+					<!-- Items -->
+					<div class="divide-y px-5">
+						{#each detailTransaction.items as item (item.id)}
+							<div class="flex items-start justify-between gap-3 py-2.5 text-xs">
+								<div class="min-w-0">
+									<p class="truncate font-medium text-foreground">
+										{item.productName}
 									</p>
-									<p
-										class="text-[10px] text-muted-foreground font-mono"
-									>
-										{itm.qty} × {formatRupiah(itm.price)}
+									{#if item.variantName && item.variantName !== "Default"}
+										<p class="truncate text-[11px] text-muted-foreground">
+											{item.variantName}
+										</p>
+									{/if}
+									<p class="mt-0.5 font-mono text-[11px] text-muted-foreground">
+										{item.qty} × {formatRupiah(item.unitPrice)}
 									</p>
 								</div>
+								<span class="shrink-0 font-mono font-semibold text-foreground">
+									{formatRupiah(item.lineTotal)}
+								</span>
 							</div>
 						{/each}
 					</div>
-				</div>
 
-				<!-- Notes -->
-				{#if selectedTransaction.notes}
-					<div
-						class="p-3 rounded-lg border border-border/60 bg-muted/10"
-					>
-						<span
-							class="text-[10px] uppercase font-semibold text-muted-foreground block mb-0.5"
-						>
-							{t("pos.transaction.notes")}
-						</span>
-						<p class="text-xs text-foreground">
-							{selectedTransaction.notes}
-						</p>
+					<!-- Totals -->
+					<div class="space-y-1.5 border-t px-5 py-3 text-xs">
+						<div class="flex items-center justify-between">
+							<span class="text-muted-foreground">Subtotal</span>
+							<span class="font-mono text-foreground">
+								{formatRupiah(detailTransaction.subtotal)}
+							</span>
+						</div>
+						{#if toNumber(detailTransaction.discountTotal) !== 0}
+							<div class="flex items-center justify-between">
+								<span class="text-muted-foreground">Diskon</span>
+								<span class="font-mono text-red-600">
+									-{formatRupiah(detailTransaction.discountTotal)}
+								</span>
+							</div>
+						{/if}
+						<div class="flex items-center justify-between">
+							<span class="text-muted-foreground">
+								Pajak ({toNumber(detailTransaction.taxPercentage)}%)
+							</span>
+							<span class="font-mono text-foreground">
+								{formatRupiah(detailTransaction.taxAmount)}
+							</span>
+						</div>
+						<div class="flex items-center justify-between border-t pt-2">
+							<span class="font-semibold text-foreground">Total</span>
+							<span class="font-mono text-sm font-bold text-foreground">
+								{formatRupiah(detailTransaction.totalAmount)}
+							</span>
+						</div>
 					</div>
-				{/if}
-			</div>
-		{/if}
 
-		<Dialog.Footer>
-			<Button.Root
-				type="button"
-				variant="outline"
-				size="sm"
-				onclick={() => (isDetailModalOpen = false)}
-				class="cursor-pointer"
+					<!-- Payment -->
+					<div class="space-y-1.5 border-t px-5 py-3 text-xs">
+						<div class="flex items-center justify-between">
+							<span class="text-muted-foreground">Metode Pembayaran</span>
+							<span class="font-medium text-foreground">
+								{detailTransaction.paymentMethod === "CASH"
+									? "Cash"
+									: detailTransaction.paymentMethod}
+							</span>
+						</div>
+						{#if detailTransaction.paymentMethod === "CASH"}
+							<div class="flex items-center justify-between">
+								<span class="text-muted-foreground">Uang Diterima</span>
+								<span class="font-mono text-foreground">
+									{formatRupiah(detailTransaction.cashReceived)}
+								</span>
+							</div>
+							<div class="flex items-center justify-between">
+								<span class="text-muted-foreground">Kembalian</span>
+								<span class="font-mono text-foreground">
+									{formatRupiah(detailTransaction.changeDue)}
+								</span>
+							</div>
+						{/if}
+					</div>
+
+					{#if detailTransaction.notes && detailTransaction.notes.trim().length > 0}
+						<div class="border-t px-5 py-3 text-xs">
+							<span class="block text-muted-foreground">Catatan</span>
+							<p class="mt-1 whitespace-pre-wrap text-foreground">
+								{detailTransaction.notes}
+							</p>
+						</div>
+					{/if}
+				</div>
+			{/if}
+
+			<Dialog.Footer
+				class="flex-row items-center justify-end gap-2 border-t px-5 py-3"
 			>
-				{t("common.cancel")}
-			</Button.Root>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
-
-<!-- Transaction Edit Modal -->
-<Dialog.Root bind:open={isEditModalOpen}>
-	<Dialog.Content class="max-w-md p-6 sm:rounded-2xl">
-		<Dialog.Header>
-			<Dialog.Title
-				class="font-heading text-lg font-bold flex items-center gap-2"
-			>
-				<PencilIcon class="size-5 text-primary" />
-				<span>{t("pos.transaction.editTitle")}</span>
-			</Dialog.Title>
-			<Dialog.Description class="text-xs text-muted-foreground">
-				{t("pos.transaction.editDesc")}
-			</Dialog.Description>
-		</Dialog.Header>
-
-		<div class="space-y-4 my-2 text-xs">
-			<div>
-				<Label class="text-xs font-semibold text-foreground mb-1 block">
-					{t("pos.transaction.warehouse")}
-				</Label>
-				<Select.Root
-					type="single"
-					bind:value={editWarehouse}
-					items={warehouseOptions.map((w) => ({
-						value: w,
-						label: w,
-					}))}
+				<Button.Root
+					type="button"
+					variant="outline"
+					onclick={() => (isDetailOpen = false)}
+					class="h-9 px-4 text-xs font-semibold cursor-pointer"
 				>
-					<Select.Trigger
-						class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs"
-					>
-						<Select.Value
-							placeholder={t("pos.transaction.warehouse")}
-						/>
-					</Select.Trigger>
-					<Select.Content>
-						{#each warehouseOptions as w}
-							<Select.Item value={w} label={w}>{w}</Select.Item>
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			</div>
-
-			<div>
-				<Label class="text-xs font-semibold text-foreground mb-1 block">
-					{t("pos.transaction.paymentMethod")}
-				</Label>
-				<Select.Root
-					type="single"
-					bind:value={editPaymentMethod}
-					items={paymentMethods.map((m) => ({ value: m, label: m }))}
+					Tutup
+				</Button.Root>
+				<Button.Root
+					type="button"
+					variant="default"
+					onclick={handlePrintReceipt}
+					disabled={!detailTransaction}
+					class="h-9 gap-1.5 px-4 text-xs font-semibold cursor-pointer"
 				>
-					<Select.Trigger
-						class="h-9 w-full rounded-lg border border-border bg-card px-3 text-xs"
-					>
-						<Select.Value
-							placeholder={t("pos.transaction.paymentMethod")}
-						/>
-					</Select.Trigger>
-					<Select.Content>
-						{#each paymentMethods as m}
-							<Select.Item value={m} label={m}>{m}</Select.Item>
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			</div>
+					<PrinterIcon class="size-3.5" />
+					<span>Print Receipt</span>
+				</Button.Root>
+			</Dialog.Footer>
+		</Dialog.Content>
+	</Dialog.Root>
+</div>
 
-			<div>
-				<Label class="text-xs font-semibold text-foreground mb-1 block">
-					{t("pos.transaction.notes")}
-				</Label>
-				<Textarea
-					bind:value={editNotes}
-					rows={3}
-					placeholder="e.g. Special receipt request..."
-					class="w-full text-xs"
-				/>
-			</div>
-		</div>
+<style>
+	@media print {
+		:global(body *) {
+			visibility: hidden !important;
+		}
 
-		<Dialog.Footer>
-			<Button.Root
-				type="button"
-				variant="outline"
-				size="sm"
-				onclick={() => (isEditModalOpen = false)}
-				class="cursor-pointer"
-			>
-				{t("common.cancel")}
-			</Button.Root>
-			<Button.Root
-				type="button"
-				size="sm"
-				onclick={handleSaveEdit}
-				class="cursor-pointer bg-primary text-white hover:bg-primary/90"
-			>
-				{t("common.save")}
-			</Button.Root>
-		</Dialog.Footer>
-	</Dialog.Content>
-</Dialog.Root>
+		.receipt-print-area,
+		.receipt-print-area * {
+			visibility: visible !important;
+		}
 
-<!-- Single Delete Confirmation -->
-<ConfirmDialog
-	bind:open={isDeleteModalOpen}
-	title={t("pos.transaction.deleteTitle")}
-	description={t("pos.transaction.deleteDesc")}
-	confirmLabel={t("common.delete")}
-	cancelLabel={t("common.cancel")}
-	variant="danger"
-	onConfirm={handleConfirmDelete}
-	onCancel={() => {
-		isDeleteModalOpen = false;
-		transactionToDelete = null;
-	}}
->
-	<p class="text-xs text-muted-foreground">
-		{t("pos.transaction.deleteConfirmQuestion")}
-		<strong class="text-foreground"
-			>{transactionToDelete?.transactionId}</strong
-		>?
-	</p>
-	<p class="text-[11px] text-red-500 mt-1">
-		{t("pos.transaction.deleteConfirmWarning")}
-	</p>
-</ConfirmDialog>
+		.receipt-print-area {
+			position: fixed;
+			inset: 0;
+			margin: 0 auto;
+			width: 100%;
+			max-width: 80mm;
+			max-height: none;
+			overflow: visible;
+		}
+	}
+</style>
 
-<!-- Bulk Delete Confirmation -->
-<ConfirmDialog
-	bind:open={isBulkDeleteModalOpen}
-	title={t("pos.transaction.deleteBulkTitle", { count: selectedIds.length })}
-	description={t("pos.transaction.deleteBulkDesc")}
-	confirmLabel={t("common.delete")}
-	cancelLabel={t("common.cancel")}
-	variant="danger"
-	onConfirm={handleConfirmBulkDelete}
-	onCancel={() => {
-		isBulkDeleteModalOpen = false;
-	}}
->
-	<p class="text-xs text-muted-foreground">
-		{t("pos.transaction.deleteConfirmBulkQuestion", {
-			count: selectedIds.length,
-		})}
-	</p>
-	<p class="text-[11px] text-red-500 mt-1">
-		{t("pos.transaction.deleteConfirmBulkWarn")}
-	</p>
-</ConfirmDialog>
+
+
+
+

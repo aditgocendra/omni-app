@@ -110,6 +110,47 @@ export interface GetCashierCatalogParams {
 	categoryId?: string;
 }
 
+export interface PosTransactionListItem {
+	id: string;
+	code: string;
+	status: PosTransactionStatus;
+	createdAt: string;
+	paymentMethod: PosPaymentMethod;
+	subtotal: string;
+	discountTotal: string;
+	taxAmount: string;
+	totalAmount: string;
+	totalQty?: number;
+	notes?: string | null;
+	voidedAt?: string | null;
+	cashier: PosReceiptCashier;
+	warehouse: PosReceiptWarehouse;
+}
+
+export interface PosTransactionsMeta {
+	page: number;
+	limit: number;
+	total: number;
+	totalPages: number;
+}
+
+export interface PosTransactionsResponse {
+	items: PosTransactionListItem[];
+	meta: PosTransactionsMeta;
+}
+
+export interface GetPosTransactionsParams {
+	page?: number;
+	limit?: number;
+	search?: string;
+	warehouseId?: string;
+	sortOrder?: string;
+}
+
+export interface PosTransactionDetail extends PosReceipt {
+	voidedAt?: string | null;
+}
+
 export class PosCashierServiceError extends Error {
 	readonly status: number;
 
@@ -201,6 +242,37 @@ export async function checkoutPosTransaction(
 		method: "POST",
 		body: JSON.stringify(payload),
 	});
+}
+
+export async function getPosTransactions(
+	params: GetPosTransactionsParams = {},
+): Promise<PosTransactionsResponse> {
+	const searchParams = new URLSearchParams();
+	if (typeof params.page === "number" && Number.isFinite(params.page)) {
+		searchParams.set("page", String(params.page));
+	}
+	if (typeof params.limit === "number" && Number.isFinite(params.limit)) {
+		searchParams.set("limit", String(params.limit));
+	}
+	const search = params.search?.trim();
+	if (search) searchParams.set("search", search);
+	const warehouseId = params.warehouseId?.trim();
+	if (warehouseId) searchParams.set("warehouseId", warehouseId);
+	const sortOrder = params.sortOrder?.trim();
+	if (sortOrder) searchParams.set("sortOrder", sortOrder);
+
+	const query = searchParams.toString();
+	return requestPosTransaction<PosTransactionsResponse>(
+		query ? `?${query}` : "",
+	);
+}
+
+export async function getPosTransactionById(
+	id: string,
+): Promise<PosTransactionDetail> {
+	return requestPosTransaction<PosTransactionDetail>(
+		`/${encodeURIComponent(id)}`,
+	);
 }
 
 /** Converts a backend decimal string (or number) into a finite number. */
