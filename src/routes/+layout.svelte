@@ -64,7 +64,7 @@
 				id: data.user.id || data.user.sub || "usr-1",
 				name: data.user.fullName || data.user.username || "User",
 				email: data.user.email,
-				role: data.user.role === "SUPER_ADMIN" ? "Super Admin" : data.user.role,
+				role: data.user.role === "SUPER_ADMIN" ? "Super Admin": (data.user.role ?? ""),
 				phone: data.user.phoneNumber || undefined,
 			});
 		} else {

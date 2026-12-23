@@ -1,19 +1,16 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
+import type { SessionUser } from '#lib/contracts/api.ts';
+
 declare global {
 	namespace App {
-		// interface Error {}
+		interface Error {
+			status: number;
+			message: string;
+		}
 		interface Locals {
-			user: {
-				id?: string;
-				sub?: string;
-				email: string;
-				username: string;
-				fullName?: string | null;
-				phoneNumber?: string | null;
-				role: string;
-			} | null;
-			accessToken: string | null;
+			user: SessionUser | null;
+			accessToken?: string | null;
 			isSetupRequired?: boolean;
 		}
 		// interface PageData {}
