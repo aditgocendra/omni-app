@@ -165,3 +165,137 @@ export interface OpnameFallbackWarehouse {
  * state / API. Kept as an explicit empty constant for form bootstrapping.
  */
 export const OPNAME_FALLBACK_WAREHOUSES: readonly OpnameFallbackWarehouse[] = [];
+
+// ==========================================
+// Stock Transfer Module
+// ==========================================
+
+export const NO_ORIGIN_VALUE = "__NONE__";
+
+export const TRANSFER_WRITE_STATUSES = ["REQUESTED", "DRAFT", "IN_TRANSIT"] as const;
+
+export type TransferStatus =
+	| "DRAFT"
+	| "REQUESTED"
+	| "APPROVED"
+	| "IN_TRANSIT"
+	| "COMPLETED"
+	| "REJECTED"
+	| "CANCELLED";
+
+export type TransferWriteStatus = (typeof TRANSFER_WRITE_STATUSES)[number];
+
+export interface StockTransferRecord {
+	id: string;
+	codeTransfer: string;
+	date: string;
+	origin: string;
+	destination: string;
+	products: number;
+	status: TransferStatus;
+	manager?: string;
+}
+
+export interface RawTransferWarehouse {
+	id: string;
+	code: string;
+	name: string;
+}
+
+export interface RawTransferVariant {
+	id: string;
+	sku: string;
+	name: string;
+	image?: string | null;
+	stockOnHand?: number | null;
+	product?: {
+		id: string;
+		name: string;
+		thumb?: string | null;
+	} | null;
+}
+
+export interface RawTransferItem {
+	id: string;
+	variantId: string;
+	requestedQty?: number | null;
+	shippedQty?: number | null;
+	variant?: RawTransferVariant | null;
+}
+
+export interface RawTransferRecord {
+	id: string;
+	code: string;
+	status: string;
+	fromWarehouseId: string | null;
+	toWarehouseId: string;
+	notes: string | null;
+	createdAt: string;
+	fromWarehouse?: RawTransferWarehouse | null;
+	toWarehouse?: RawTransferWarehouse | null;
+	items?: RawTransferItem[];
+}
+
+export interface TransferWriteItem {
+	variantId: string;
+	requestedQty?: number;
+	shippedQty?: number;
+}
+
+export interface TransferWritePayload {
+	fromWarehouseId: string | null;
+	toWarehouseId: string;
+	status: TransferWriteStatus;
+	notes: string | null;
+	items: TransferWriteItem[];
+}
+
+export interface TransferProductVariantRaw {
+	id: string;
+	sku: string;
+	name: string;
+	image?: string | null;
+	stockOnHand?: number | null;
+}
+
+export interface TransferProductRaw {
+	id: string;
+	name: string;
+	thumb?: string | null;
+	variants?: TransferProductVariantRaw[];
+}
+
+export interface TransferVariantOption {
+	id: string;
+	sku: string;
+	name: string;
+	productId: string;
+	productName: string;
+	image: string | null;
+	stockOnHand: number;
+}
+
+export interface SearchedProductOption {
+	id: string;
+	name: string;
+	thumb: string | null;
+	variants: TransferVariantOption[];
+}
+
+export interface CreateTransferItemRow {
+	id?: string;
+	variantId: string;
+	sku: string;
+	variantName: string;
+	productName: string;
+	thumb: string | null;
+	stockOnHand: number;
+	requestedQty: number;
+	shippedQty: number | null;
+}
+
+export interface BulkDeleteTransferResult {
+	deletedCount: number;
+	firstError: string | null;
+}
+

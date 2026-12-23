@@ -1,4 +1,8 @@
 <script lang="ts">
+	import type { PageProps } from "./$types";
+	import { applyAction, deserialize } from "$app/forms";
+	import { refreshAll } from "$app/navigation";
+
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
 	import * as Button from "$lib/components/ui/button/index.js";
 	import { buttonVariants } from "$lib/components/ui/button/index.js";
@@ -14,10 +18,20 @@
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
 	import { getMasterState } from "$lib/state/master.svelte.js";
-	import type {
-		StockTransferRecord,
-		TransferStatus,
-	} from "$lib/types/index.js";
+	import { ApiClientError } from "#lib/api/http.ts";
+	import { fetchTransferProducts } from "#lib/api/stock-transfer.ts";
+	import {
+		NO_ORIGIN_VALUE,
+		type CreateTransferItemRow,
+		type RawTransferRecord,
+		type SearchedProductOption,
+		type StockTransferRecord,
+		type TransferProductRaw,
+		type TransferStatus,
+		type TransferVariantOption,
+		type TransferWritePayload,
+		type TransferWriteStatus,
+	} from "#lib/contracts/inventory.ts";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -31,96 +45,43 @@
 	import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
 	import CalendarIcon from "@lucide/svelte/icons/calendar";
 	import PackageIcon from "@lucide/svelte/icons/package";
-	import { onMount } from "svelte";
 
-	interface RawTransferItem {
-		id: string;
-		variantId: string;
-		requestedQty: number | null;
-		shippedQty: number | null;
-		variant?: {
-			id: string;
-			sku: string;
-			name: string;
-			image?: string | null;
-			stockOnHand?: number;
-			product?: {
-				id: string;
-				name: string;
-				thumb?: string | null;
-			} | null;
-		} | null;
+	let { data }: PageProps = $props();
+
+	function mapTransferRecord(tr: RawTransferRecord): StockTransferRecord {
+		return {
+			id: tr.id,
+			codeTransfer: tr.code,
+			date: new Date(tr.createdAt).toLocaleDateString("id-ID"),
+			origin: tr.fromWarehouse
+				? `${tr.fromWarehouse.name} (${tr.fromWarehouse.code})`
+				: "Pusat / Request",
+			destination: tr.toWarehouse
+				? `${tr.toWarehouse.name} (${tr.toWarehouse.code})`
+				: "-",
+			products:
+				tr.items?.reduce(
+					(sum, it) => sum + (it.shippedQty || it.requestedQty || 0),
+					0,
+				) ?? 0,
+			status: tr.status as TransferStatus,
+			manager: "Warehouse Ops",
+		};
 	}
 
-	interface RawTransferRecord {
-		id: string;
-		code: string;
-		status: string;
-		fromWarehouseId: string | null;
-		toWarehouseId: string;
-		notes: string | null;
-		createdAt: string;
-		fromWarehouse?: { id: string; code: string; name: string } | null;
-		toWarehouse?: { id: string; code: string; name: string } | null;
-		items?: RawTransferItem[];
-	}
+	const rawTransfers = $derived<RawTransferRecord[]>(data.transfers);
 
-	let rawTransfersById = $state<Record<string, RawTransferRecord>>({});
+	const transfers = $derived<StockTransferRecord[]>(
+		rawTransfers.map(mapTransferRecord),
+	);
 
-	async function loadLiveTransfers() {
-		try {
-			const res = await fetch("/api/v1/inventory/transfers?limit=50");
-			if (res.ok) {
-				const json = (await res.json()) as {
-					data?: { transfers?: RawTransferRecord[] };
-				};
-				if (
-					json.data?.transfers &&
-					Array.isArray(json.data.transfers)
-				) {
-					const rawMap: Record<string, RawTransferRecord> = {};
-					const liveTransfers: StockTransferRecord[] =
-						json.data.transfers.map((tr) => {
-							rawMap[tr.id] = tr;
-							return {
-								id: tr.id,
-								codeTransfer: tr.code,
-								date: new Date(tr.createdAt).toLocaleDateString(
-									"id-ID",
-								),
-								origin: tr.fromWarehouse
-									? `${tr.fromWarehouse.name} (${tr.fromWarehouse.code})`
-									: "Pusat / Request",
-								destination: tr.toWarehouse
-									? `${tr.toWarehouse.name} (${tr.toWarehouse.code})`
-									: "-",
-								products:
-									tr.items?.reduce(
-										(sum, it) =>
-											sum +
-											(it.shippedQty ||
-												it.requestedQty ||
-												0),
-										0,
-									) || 0,
-								status: tr.status as TransferStatus,
-								manager: "Warehouse Ops",
-							};
-						});
-					rawTransfersById = rawMap;
-					transfers = liveTransfers;
-				}
-			}
-		} catch (e) {
-			console.error("Failed to load transfers from API:", e);
+	const rawTransfersById = $derived.by(() => {
+		const rawMap: Record<string, RawTransferRecord> = {};
+		for (const tr of rawTransfers) {
+			rawMap[tr.id] = tr;
 		}
-	}
-
-	onMount(() => {
-		loadLiveTransfers();
+		return rawMap;
 	});
-
-	let transfers = $state<StockTransferRecord[]>([]);
 
 	// Filter, Sort & Pagination states
 	let searchQuery = $state("");
@@ -174,38 +135,10 @@
 	const master = getMasterState();
 	const activeWarehouses = $derived(master.activeWarehouses);
 
-	interface TransferVariantOption {
-		id: string;
-		name: string;
-		sku: string;
-		image: string;
-		stockOnHand: number;
-	}
-
-	interface SearchedProductOption {
-		id: string;
-		name: string;
-		thumb: string;
-		variants: TransferVariantOption[];
-	}
-
-	interface CreateTransferItemRow {
-		variantId: string;
-		label: string;
-		sku: string;
-		image: string;
-		stockOnHand: number;
-		qty: number;
-	}
-
-	const NO_ORIGIN_VALUE = "__NONE__";
-
 	let formMode = $state<"create" | "edit">("create");
 	let editingTransferId = $state<string | null>(null);
 	let editingTransferCode = $state("");
-	let createStatus = $state<"REQUESTED" | "DRAFT" | "IN_TRANSIT">(
-		"REQUESTED",
-	);
+	let createStatus = $state<TransferWriteStatus>("REQUESTED");
 	let createFromWarehouseId = $state(NO_ORIGIN_VALUE);
 	let createToWarehouseId = $state("");
 	let createNotes = $state("");
@@ -266,37 +199,23 @@
 		isLoadingVariants = true;
 		hasSearchedProducts = true;
 		try {
-			const params = new URLSearchParams({
-				limit: "30",
+			const effectiveWarehouseId =
+				warehouseId && warehouseId !== NO_ORIGIN_VALUE
+					? warehouseId
+					: undefined;
+			const products: TransferProductRaw[] = await fetchTransferProducts({
 				search: trimmedSearch,
+				...(effectiveWarehouseId
+					? { warehouseId: effectiveWarehouseId }
+					: {}),
+				limit: 30,
 			});
-			if (warehouseId) {
-				params.set("warehouseId", warehouseId);
-			}
-			const res = await fetch(`/api/v1/products?${params.toString()}`);
-			if (!res.ok) return;
-			const json = (await res.json()) as {
-				data?: {
-					products?: Array<{
-						id: string;
-						name: string;
-						thumb?: string | null;
-						variants?: Array<{
-							id: string;
-							sku: string;
-							name: string;
-							image?: string | null;
-							stockOnHand?: number;
-						}>;
-					}>;
-				};
-			};
 			const fallbackImg =
 				"https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=150&auto=format&fit=crop&q=80";
 			const nextSelection: Record<string, string> = {};
 			const list: SearchedProductOption[] = [];
 
-			for (const p of json.data?.products ?? []) {
+			for (const p of products) {
 				const productThumb =
 					p.thumb || p.variants?.[0]?.image || fallbackImg;
 				const mappedVariants: TransferVariantOption[] = (
@@ -305,6 +224,8 @@
 					id: v.id,
 					name: v.name,
 					sku: v.sku,
+					productId: p.id,
+					productName: p.name,
 					image: v.image || productThumb,
 					stockOnHand: v.stockOnHand ?? 0,
 				}));
@@ -326,8 +247,14 @@
 			}
 			searchedProducts = list;
 			selectedVariantByProduct = nextSelection;
-		} catch (err) {
-			console.error("Failed to load variants for transfer:", err);
+		} catch (error: unknown) {
+			if (error instanceof ApiClientError) {
+				searchedProducts = [];
+				selectedVariantByProduct = {};
+				showToast(error.message);
+			} else {
+				console.error("Failed to load variants for transfer:", error);
+			}
 		} finally {
 			isLoadingVariants = false;
 		}
@@ -367,6 +294,12 @@
 			if (toastMessage === msg) toastMessage = null;
 		}, 3000);
 	}
+
+	$effect(() => {
+		if (data.loadError) {
+			showToast(data.loadError);
+		}
+	});
 
 	function parseDate(dateStr: string): number {
 		const parts = dateStr.split("/");
@@ -479,11 +412,13 @@
 				...createItems,
 				{
 					variantId: variant.id,
-					label: `${prod.name} — ${variant.name} (${variant.sku})`,
 					sku: variant.sku,
-					image: variant.image || prod.thumb,
+					variantName: variant.name,
+					productName: prod.name,
+					thumb: variant.image ?? prod.thumb,
 					stockOnHand: variant.stockOnHand,
-					qty: 1,
+					requestedQty: 1,
+					shippedQty: null,
 				},
 			];
 		}
@@ -536,6 +471,81 @@
 		createItems = createItems.filter((_, idx) => idx !== index);
 	}
 
+	type TransferActionName =
+		| "create"
+		| "update"
+		| "approveAndShip"
+		| "ship"
+		| "receive"
+		| "reject"
+		| "delete"
+		| "deleteMany";
+
+	type TransferActionOutcome =
+		| { ok: true; data: Record<string, unknown> | null }
+		| {
+				ok: false;
+				status: number;
+				data: Record<string, unknown> | null;
+				message: string;
+		  };
+
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return (
+			typeof value === "object" && value !== null && !Array.isArray(value)
+		);
+	}
+
+	async function submitTransferAction(
+		actionName: TransferActionName,
+		formData: FormData,
+	): Promise<TransferActionOutcome> {
+		const res = await fetch(`?/${actionName}`, {
+			method: "POST",
+			body: formData,
+			headers: {
+				accept: "application/json",
+				"x-sveltekit-action": "true",
+			},
+		});
+		const result = deserialize(await res.text());
+		await applyAction(result);
+
+		if (result.type === "success") {
+			await refreshAll();
+			return {
+				ok: true,
+				data: isRecord(result.data) ? result.data : null,
+			};
+		}
+
+		if (result.type === "failure") {
+			const errData = isRecord(result.data) ? result.data : null;
+			if (actionName === "approveAndShip" && errData?.approved === true) {
+				await refreshAll();
+			}
+			const message =
+				typeof errData?.message === "string"
+					? errData.message
+					: typeof errData?.firstError === "string"
+						? errData.firstError
+						: "Action failed";
+			return {
+				ok: false,
+				status: result.status,
+				data: errData,
+				message,
+			};
+		}
+
+		return {
+			ok: false,
+			status: 500,
+			data: null,
+			message: "Unexpected server error",
+		};
+	}
+
 	async function handleCreateSubmit() {
 		createTransferError = null;
 		const normalizedFromWarehouseId =
@@ -564,8 +574,8 @@
 		const validItems = createItems.filter(
 			(it) =>
 				it.variantId &&
-				Number.isInteger(Number(it.qty)) &&
-				Number(it.qty) > 0,
+				Number.isInteger(Number(it.requestedQty)) &&
+				Number(it.requestedQty) > 0,
 		);
 		if (
 			validItems.length === 0 ||
@@ -583,58 +593,64 @@
 			return;
 		}
 
+		const payload: TransferWritePayload = {
+			fromWarehouseId: normalizedFromWarehouseId,
+			toWarehouseId: createToWarehouseId,
+			status: createStatus,
+			notes: createNotes.trim() || null,
+			items: validItems.map((it) =>
+				createStatus === "REQUESTED"
+					? {
+							variantId: it.variantId,
+							requestedQty: Number(it.requestedQty),
+						}
+					: {
+							variantId: it.variantId,
+							shippedQty: Number(it.requestedQty),
+						},
+			),
+		};
+
 		isCreatingTransfer = true;
 		try {
-			const endpoint =
-				formMode === "edit" && editingTransferId
-					? `/api/v1/inventory/transfers/${editingTransferId}`
-					: "/api/v1/inventory/transfers";
-			const method = formMode === "edit" ? "PUT" : "POST";
+			const isEdit = formMode === "edit" && editingTransferId !== null;
+			const formData = new FormData();
+			if (isEdit && editingTransferId) {
+				formData.set("id", editingTransferId);
+			}
+			formData.set("payload", JSON.stringify(payload));
 
-			const res = await fetch(endpoint, {
-				method,
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					fromWarehouseId: normalizedFromWarehouseId,
-					toWarehouseId: createToWarehouseId,
-					status: createStatus,
-					notes: createNotes.trim() || null,
-					items: validItems.map((it) => ({
-						variantId: it.variantId,
-						...(createStatus === "REQUESTED"
-							? { requestedQty: Number(it.qty) }
-							: { shippedQty: Number(it.qty) }),
-					})),
-				}),
-			});
+			const result = await submitTransferAction(
+				isEdit ? "update" : "create",
+				formData,
+			);
 
-			const json = (await res.json().catch(() => null)) as {
-				message?: string;
-				data?: { code?: string };
-			} | null;
-
-			if (!res.ok) {
+			if (!result.ok) {
 				createTransferError =
-					json?.message ||
+					result.message ||
 					(formMode === "edit"
 						? "Failed to update stock transfer."
 						: "Failed to create stock transfer.");
 				return;
 			}
 
+			const createdCode =
+				typeof result.data?.code === "string" ? result.data.code : "";
+
 			isCreateModalOpen = false;
 			showToast(
 				formMode === "edit"
 					? `Transfer order ${editingTransferCode} updated successfully!`
-					: `Transfer order ${json?.data?.code || ""} created successfully!`,
+					: `Transfer order ${createdCode} created successfully!`,
 			);
-			await loadLiveTransfers();
-		} catch (err) {
-			console.error("Failed to save stock transfer:", err);
+		} catch (error: unknown) {
+			console.error("Failed to save stock transfer:", error);
 			createTransferError =
-				formMode === "edit"
-					? "Failed to update stock transfer."
-					: "Failed to create stock transfer.";
+				error instanceof ApiClientError
+					? error.message
+					: formMode === "edit"
+						? "Failed to update stock transfer."
+						: "Failed to create stock transfer.";
 		} finally {
 			isCreatingTransfer = false;
 		}
@@ -653,6 +669,9 @@
 		}
 
 		try {
+			const formData = new FormData();
+			formData.set("id", raw.id);
+
 			if (raw.status === "REQUESTED") {
 				if (!raw.fromWarehouseId) {
 					showToast(
@@ -661,64 +680,31 @@
 					handleEdit(item);
 					return;
 				}
-				const approveRes = await fetch(
-					`/api/v1/inventory/transfers/${raw.id}/approve`,
-					{
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify({
-							fromWarehouseId: raw.fromWarehouseId,
-						}),
-					},
+				formData.set("fromWarehouseId", raw.fromWarehouseId);
+				const result = await submitTransferAction(
+					"approveAndShip",
+					formData,
 				);
-				if (!approveRes.ok) {
-					const err = (await approveRes.json().catch(() => null)) as {
-						message?: string;
-					} | null;
-					showToast(err?.message || "Failed to approve transfer.");
-					return;
-				}
-
-				const shipRes = await fetch(
-					`/api/v1/inventory/transfers/${raw.id}/ship`,
-					{ method: "POST" },
-				);
-				if (!shipRes.ok) {
-					const err = (await shipRes.json().catch(() => null)) as {
-						message?: string;
-					} | null;
-					showToast(err?.message || "Failed to ship transfer.");
-					await loadLiveTransfers();
+				if (!result.ok) {
+					showToast(result.message || "Failed to approve transfer.");
 					return;
 				}
 				showToast(
 					`Transfer ${item.codeTransfer} approved & shipped (IN_TRANSIT)!`,
 				);
 			} else if (raw.status === "DRAFT" || raw.status === "APPROVED") {
-				const shipRes = await fetch(
-					`/api/v1/inventory/transfers/${raw.id}/ship`,
-					{ method: "POST" },
-				);
-				if (!shipRes.ok) {
-					const err = (await shipRes.json().catch(() => null)) as {
-						message?: string;
-					} | null;
-					showToast(err?.message || "Failed to ship transfer.");
+				const result = await submitTransferAction("ship", formData);
+				if (!result.ok) {
+					showToast(result.message || "Failed to ship transfer.");
 					return;
 				}
 				showToast(
 					`Transfer ${item.codeTransfer} shipped (IN_TRANSIT)!`,
 				);
 			} else if (raw.status === "IN_TRANSIT") {
-				const receiveRes = await fetch(
-					`/api/v1/inventory/transfers/${raw.id}/receive`,
-					{ method: "POST" },
-				);
-				if (!receiveRes.ok) {
-					const err = (await receiveRes.json().catch(() => null)) as {
-						message?: string;
-					} | null;
-					showToast(err?.message || "Failed to receive transfer.");
+				const result = await submitTransferAction("receive", formData);
+				if (!result.ok) {
+					showToast(result.message || "Failed to receive transfer.");
 					return;
 				}
 				showToast(
@@ -728,11 +714,13 @@
 				showToast(`Transfer is already ${raw.status}.`);
 				return;
 			}
-
-			await loadLiveTransfers();
-		} catch (err) {
-			console.error("Accept transfer failed:", err);
-			showToast("Failed to process transfer acceptance.");
+		} catch (error: unknown) {
+			console.error("Accept transfer failed:", error);
+			showToast(
+				error instanceof ApiClientError
+					? error.message
+					: "Failed to process transfer acceptance.",
+			);
 		}
 	}
 
@@ -744,26 +732,21 @@
 		}
 
 		try {
-			const res = await fetch(
-				`/api/v1/inventory/transfers/${raw.id}/reject`,
-				{
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({}),
-				},
-			);
-			if (!res.ok) {
-				const err = (await res.json().catch(() => null)) as {
-					message?: string;
-				} | null;
-				showToast(err?.message || "Failed to reject transfer.");
+			const formData = new FormData();
+			formData.set("id", raw.id);
+			const result = await submitTransferAction("reject", formData);
+			if (!result.ok) {
+				showToast(result.message || "Failed to reject transfer.");
 				return;
 			}
 			showToast(`Transfer ${item.codeTransfer} rejected.`);
-			await loadLiveTransfers();
-		} catch (err) {
-			console.error("Reject transfer failed:", err);
-			showToast("Failed to reject transfer.");
+		} catch (error: unknown) {
+			console.error("Reject transfer failed:", error);
+			showToast(
+				error instanceof ApiClientError
+					? error.message
+					: "Failed to reject transfer.",
+			);
 		}
 	}
 
@@ -796,11 +779,13 @@
 				it.variant?.image || it.variant?.product?.thumb || fallbackImg;
 			return {
 				variantId: it.variantId,
-				label: `${prodName} — ${varName} (${varSku})`,
 				sku: varSku,
-				image: varImg,
+				variantName: varName,
+				productName: prodName,
+				thumb: varImg,
 				stockOnHand: it.variant?.stockOnHand ?? 0,
-				qty: it.shippedQty || it.requestedQty || 1,
+				requestedQty: it.shippedQty || it.requestedQty || 1,
+				shippedQty: it.shippedQty ?? null,
 			};
 		});
 		variantSearchInput = "";
@@ -824,20 +809,17 @@
 		isDeleteModalOpen = true;
 	}
 
-	async function handleConfirmDelete() {
+	async function handleConfirmDelete(): Promise<void> {
 		if (transferToDelete) {
 			const code = transferToDelete.codeTransfer;
 			const id = transferToDelete.id;
 			try {
-				const res = await fetch(`/api/v1/inventory/transfers/${id}`, {
-					method: "DELETE",
-				});
-				if (!res.ok) {
-					const err = (await res.json().catch(() => null)) as {
-						message?: string;
-					} | null;
+				const formData = new FormData();
+				formData.set("id", id);
+				const result = await submitTransferAction("delete", formData);
+				if (!result.ok) {
 					showToast(
-						err?.message || `Failed to delete transfer ${code}.`,
+						result.message || `Failed to delete transfer ${code}.`,
 					);
 					return;
 				}
@@ -845,51 +827,65 @@
 					(selectedId) => selectedId !== id,
 				);
 				showToast(`Transfer ${code} deleted.`);
-				await loadLiveTransfers();
-			} catch (err) {
-				console.error("Delete transfer failed:", err);
-				showToast(`Failed to delete transfer ${code}.`);
+			} catch (error: unknown) {
+				console.error("Delete transfer failed:", error);
+				showToast(
+					error instanceof ApiClientError
+						? error.message
+						: `Failed to delete transfer ${code}.`,
+				);
 			} finally {
 				transferToDelete = null;
 			}
-		} else {
-			const idsToDelete = selectedIds.map((id) => String(id));
-			let deletedCount = 0;
-			let firstError: string | null = null;
-			try {
-				const results = await Promise.all(
-					idsToDelete.map(async (id) => {
-						const res = await fetch(
-							`/api/v1/inventory/transfers/${id}`,
-							{ method: "DELETE" },
-						);
-						if (res.ok) {
-							deletedCount++;
-							return true;
-						}
-						const err = (await res.json().catch(() => null)) as {
-							message?: string;
-						} | null;
-						if (!firstError && err?.message) {
-							firstError = err.message;
-						}
-						return false;
-					}),
-				);
-				selectedIds = [];
-				if (deletedCount > 0) {
-					showToast(`${deletedCount} transfer berhasil dihapus.`);
-					await loadLiveTransfers();
-				} else if (firstError) {
-					showToast(firstError);
-				}
-				void results;
-			} catch (err) {
-				console.error("Bulk delete transfers failed:", err);
-				showToast("Failed to delete selected transfers.");
-			}
+			return;
 		}
-		transferToDelete = null;
+
+		const idsToDelete = selectedIds.map((id) => String(id));
+		if (idsToDelete.length === 0) {
+			transferToDelete = null;
+			return;
+		}
+
+		try {
+			const formData = new FormData();
+			formData.set("ids", JSON.stringify(idsToDelete));
+			const result = await submitTransferAction("deleteMany", formData);
+			if (!result.ok) {
+				showToast(
+					result.message || "Failed to delete selected transfers.",
+				);
+				return;
+			}
+
+			const deletedCount =
+				typeof result.data?.deletedCount === "number"
+					? result.data.deletedCount
+					: 0;
+			const firstError =
+				typeof result.data?.firstError === "string"
+					? result.data.firstError
+					: null;
+
+			selectedIds = [];
+			if (deletedCount > 0) {
+				showToast(
+					firstError
+						? `${deletedCount} transfer berhasil dihapus. ${firstError}`
+						: `${deletedCount} transfer berhasil dihapus.`,
+				);
+			} else if (firstError) {
+				showToast(firstError);
+			}
+		} catch (error: unknown) {
+			console.error("Bulk delete transfers failed:", error);
+			showToast(
+				error instanceof ApiClientError
+					? error.message
+					: "Failed to delete selected transfers.",
+			);
+		} finally {
+			transferToDelete = null;
+		}
 	}
 </script>
 
@@ -1621,15 +1617,15 @@
 									class="flex items-center gap-2.5 rounded-lg border border-border/70 bg-card px-3 py-2"
 								>
 									<img
-										src={itemRow.image}
-										alt={itemRow.label}
+										src={itemRow.thumb}
+										alt={`${itemRow.productName} — ${itemRow.variantName} (${itemRow.sku})`}
 										class="size-9 shrink-0 rounded-md border border-border object-cover"
 									/>
 									<div class="min-w-0 flex-1">
 										<p
 											class="truncate text-xs font-medium text-foreground"
 										>
-											{itemRow.label}
+											{itemRow.productName} — {itemRow.variantName} ({itemRow.sku})
 										</p>
 										<p
 											class="text-[11px] text-muted-foreground"
@@ -1643,7 +1639,7 @@
 										type="number"
 										min={1}
 										step={1}
-										bind:value={itemRow.qty}
+										bind:value={itemRow.requestedQty}
 										placeholder="Qty"
 										class="h-8 w-20 shrink-0 text-xs font-mono"
 										required
