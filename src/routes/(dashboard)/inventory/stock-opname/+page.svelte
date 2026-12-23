@@ -1,6 +1,8 @@
 <script lang="ts">
-	import { onMount } from "svelte";
-	import { goto } from "$app/navigation";
+	import { untrack } from "svelte";
+	import { goto, refreshAll } from "$app/navigation";
+	import { deserialize } from "$app/forms";
+	import type { PageProps } from "./$types";
 
 	import * as DropdownMenu from "$lib/components/ui/dropdown-menu/index.js";
 	import * as Button from "$lib/components/ui/button/index.js";
@@ -18,16 +20,10 @@
 	import { cn } from "$lib/utils.js";
 	import { formatDateDisplay } from "$lib/utils/format.js";
 	import { getMasterState } from "$lib/state/master.svelte.js";
-	import {
-		StockOpnameServiceError,
-		deleteOpname,
-		deleteOpnames,
-		listOpnames,
-	} from "$lib/services/stock-opname.js";
 	import type {
 		StockOpnameStatus,
 		StockOpnameSummary,
-	} from "$lib/types/inventory.js";
+	} from "#lib/contracts/inventory.ts";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -42,25 +38,27 @@
 	import CheckIcon from "@lucide/svelte/icons/check";
 	import ClipboardCheckIcon from "@lucide/svelte/icons/clipboard-check";
 
+	let { data }: PageProps = $props();
+
 	const master = getMasterState();
 
-	let opnames = $state<StockOpnameSummary[]>([]);
-	let isLoading = $state(true);
+	const opnames = $derived(data.items);
+	let isLoading = $state(false);
 
-	let searchQuery = $state("");
-	let selectedWarehouse = $state("all");
-	let selectedStatus = $state("all");
+	let searchQuery = $derived(data.search);
+	let selectedWarehouse = $derived(data.warehouseId);
+	let selectedStatus = $derived<string>(data.status);
 	let sortKey = $state<string | null>(null);
 	let sortDirection = $state<"asc" | "desc" | "none">("none");
-	let currentPage = $state(1);
-	let pageSize = $state(10);
+	let currentPage = $derived(data.page);
+	let pageSize = $derived(data.limit);
 
 	let selectedIds = $state<(string | number)[]>([]);
 	let opnameToDelete = $state<StockOpnameSummary | null>(null);
 	let isDeleteOpen = $state(false);
 	let isBulkDeleteOpen = $state(false);
 	let isDeleting = $state(false);
-	let toastMessage = $state<string | null>(null);
+	let toastMessage = $derived<string | null>(data.loadError ?? null);
 
 	const warehouseFilterOptions = $derived.by(() => {
 		const map = new Map<string, string>();
@@ -104,29 +102,101 @@
 		},
 	]);
 
-	const filteredOpnames = $derived.by(() => {
-		const keyword = searchQuery.trim().toLowerCase();
-		return opnames.filter((opname) => {
-			const matchesSearch =
-				!keyword ||
-				opname.code.toLowerCase().includes(keyword) ||
-				opname.warehouseName.toLowerCase().includes(keyword) ||
-				opname.recorderName.toLowerCase().includes(keyword);
-			const matchesWarehouse =
-				selectedWarehouse === "all" ||
-				opname.warehouseId === selectedWarehouse;
-			const matchesStatus =
-				selectedStatus === "all" || opname.status === selectedStatus;
-			return matchesSearch && matchesWarehouse && matchesStatus;
+	function buildOpnameUrl(options: {
+		search: string;
+		warehouseId: string;
+		status: string;
+		page: number;
+		limit: number;
+	}): string {
+		const params = new URLSearchParams();
+		const search = options.search.trim();
+		if (search) params.set("search", search);
+		if (options.warehouseId && options.warehouseId !== "all") {
+			params.set("warehouseId", options.warehouseId);
+		}
+		if (options.status && options.status !== "all") {
+			params.set("status", options.status);
+		}
+		if (options.page > 1) params.set("page", String(options.page));
+		if (options.limit !== 10) params.set("limit", String(options.limit));
+
+		const queryString = params.toString();
+		return queryString
+			? `/inventory/stock-opname?${queryString}`
+			: "/inventory/stock-opname";
+	}
+
+	async function navigateTo(targetUrl: string): Promise<void> {
+		isLoading = true;
+		try {
+			await goto(targetUrl, { replace: true, reset: false });
+		} catch (error: unknown) {
+			showToast(
+				error instanceof Error
+					? error.message
+					: t("warehouse.opname.loadError"),
+			);
+		} finally {
+			isLoading = false;
+		}
+	}
+
+	$effect(() => {
+		const nextSearch = data.search;
+		const nextWarehouseId = data.warehouseId;
+		const nextStatus = data.status;
+		const nextPage = data.page;
+		const nextLimit = data.limit;
+
+		untrack(() => {
+			searchQuery = nextSearch;
+			selectedWarehouse = nextWarehouseId;
+			selectedStatus = nextStatus;
+			currentPage = nextPage;
+			pageSize = nextLimit;
 		});
 	});
 
 	$effect(() => {
-		searchQuery;
-		selectedWarehouse;
-		selectedStatus;
-		currentPage = 1;
-		selectedIds = [];
+		const search = searchQuery.trim();
+		const warehouseId = selectedWarehouse;
+		const status = selectedStatus;
+		const page = currentPage;
+		const limit = pageSize;
+
+		const filtersChanged =
+			search !== data.search ||
+			warehouseId !== data.warehouseId ||
+			status !== data.status;
+		const paginationChanged = page !== data.page || limit !== data.limit;
+
+		if (!filtersChanged && !paginationChanged) return;
+
+		const targetPage = filtersChanged ? 1 : page;
+		const timeout = setTimeout(
+			() => {
+				selectedIds = [];
+				void navigateTo(
+					buildOpnameUrl({
+						search,
+						warehouseId,
+						status,
+						page: targetPage,
+						limit,
+					}),
+				);
+			},
+			filtersChanged ? 250 : 0,
+		);
+
+		return () => clearTimeout(timeout);
+	});
+
+	$effect(() => {
+		if (data.loadError) {
+			showToast(data.loadError);
+		}
 	});
 
 	function showToast(message: string): void {
@@ -158,28 +228,55 @@
 		return t("warehouse.opname.form.methodSpotCheck");
 	}
 
-	async function loadOpnames(): Promise<void> {
-		isLoading = true;
-		try {
-			const result = await listOpnames();
-			opnames = result.items;
-		} catch (error: unknown) {
-			showToast(
-				error instanceof StockOpnameServiceError
-					? error.message
-					: t("warehouse.opname.loadError"),
-			);
-		} finally {
-			isLoading = false;
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	}
+
+	type ActionOutcome =
+		| { ok: true; data: Record<string, unknown> }
+		| { ok: false; message: string | null };
+
+	async function submitAction(
+		action: "delete" | "deleteMany",
+		formData: FormData,
+	): Promise<ActionOutcome> {
+		const response = await fetch(`?/${action}`, {
+			method: "POST",
+			body: formData,
+			headers: { "x-sveltekit-action": "true" },
+		});
+		const payload: unknown = deserialize(await response.text());
+
+		if (isRecord(payload) && payload.type === "success") {
+			return {
+				ok: true,
+				data: isRecord(payload.data) ? payload.data : {},
+			};
 		}
+
+		if (
+			isRecord(payload) &&
+			payload.type === "failure" &&
+			isRecord(payload.data)
+		) {
+			const message = payload.data.message;
+			return {
+				ok: false,
+				message: typeof message === "string" ? message : null,
+			};
+		}
+
+		return { ok: false, message: null };
 	}
 
 	function resetFilters(): void {
 		searchQuery = "";
 		selectedWarehouse = "all";
 		selectedStatus = "all";
+		currentPage = 1;
 		sortKey = null;
 		sortDirection = "none";
+		selectedIds = [];
 		showToast(t("warehouse.opname.filtersReset"));
 	}
 
@@ -203,17 +300,25 @@
 	}
 
 	async function confirmDelete(): Promise<void> {
-		if (!opnameToDelete) return;
+		if (!opnameToDelete || isDeleting) return;
+		const deletedId = opnameToDelete.id;
 		isDeleting = true;
 		try {
-			const deletedId = opnameToDelete.id;
-			await deleteOpname(deletedId);
+			const formData = new FormData();
+			formData.set("id", String(deletedId));
+			const result = await submitAction("delete", formData);
+			if (!result.ok) {
+				showToast(result.message ?? t("warehouse.opname.deleteError"));
+				return;
+			}
 			selectedIds = selectedIds.filter((id) => id !== deletedId);
+			isDeleteOpen = false;
+			opnameToDelete = null;
 			showToast(t("warehouse.opname.deleteSuccess"));
-			await loadOpnames();
+			await refreshAll();
 		} catch (error: unknown) {
 			showToast(
-				error instanceof StockOpnameServiceError
+				error instanceof Error
 					? error.message
 					: t("warehouse.opname.deleteError"),
 			);
@@ -223,15 +328,28 @@
 	}
 
 	async function confirmBulkDelete(): Promise<void> {
+		if (selectedIds.length === 0 || isDeleting) return;
+		const ids = selectedIds.map(String);
 		isDeleting = true;
 		try {
-			const count = await deleteOpnames(selectedIds.map(String));
+			const formData = new FormData();
+			for (const id of ids) {
+				formData.append("ids", id);
+			}
+			const result = await submitAction("deleteMany", formData);
+			if (!result.ok) {
+				showToast(result.message ?? t("warehouse.opname.deleteError"));
+				return;
+			}
+			const rawCount = result.data.count;
+			const count = typeof rawCount === "number" ? rawCount : ids.length;
 			selectedIds = [];
+			isBulkDeleteOpen = false;
 			showToast(t("warehouse.opname.bulkDeleteSuccess", { count }));
-			await loadOpnames();
+			await refreshAll();
 		} catch (error: unknown) {
 			showToast(
-				error instanceof StockOpnameServiceError
+				error instanceof Error
 					? error.message
 					: t("warehouse.opname.deleteError"),
 			);
@@ -239,10 +357,6 @@
 			isDeleting = false;
 		}
 	}
-
-	onMount(() => {
-		void loadOpnames();
-	});
 </script>
 
 <div class="space-y-6">
@@ -351,7 +465,7 @@
 	</div>
 
 	<DataTable
-		data={filteredOpnames}
+		data={opnames}
 		{columns}
 		loading={isLoading}
 		bind:page={currentPage}
