@@ -563,7 +563,7 @@
 					</div>
 				{/if}
 
-				{#if showPageSize && totalItems > 0}
+				{#if showPageSize}
 					<div class="flex items-center gap-1.5 ms-2">
 						<span
 							class="hidden md:inline text-muted-foreground text-xs"

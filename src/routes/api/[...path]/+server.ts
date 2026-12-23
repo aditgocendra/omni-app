@@ -75,7 +75,7 @@ async function proxyRequest(event: Parameters<RequestHandler>[0]) {
 				cookies.set(cookieName, cookieValue, {
 					path: '/',
 					httpOnly: true,
-					sameSite: 'strict',
+					sameSite: 'lax',
 					secure: isProduction,
 					maxAge: 7 * 24 * 60 * 60 // 7 days
 				});
@@ -96,7 +96,7 @@ async function proxyRequest(event: Parameters<RequestHandler>[0]) {
 					cookies.set('access_token', accessToken, {
 						path: '/',
 						httpOnly: true,
-						sameSite: 'strict',
+						sameSite: 'lax',
 						secure: isProduction,
 						maxAge: 15 * 60 // 15 minutes
 					});
@@ -116,7 +116,7 @@ async function proxyRequest(event: Parameters<RequestHandler>[0]) {
 					cookies.set('access_token', accessToken, {
 						path: '/',
 						httpOnly: true,
-						sameSite: 'strict',
+						sameSite: 'lax',
 						secure: isProduction,
 						maxAge: 15 * 60 // 15 minutes
 					});
