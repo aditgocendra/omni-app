@@ -9,20 +9,15 @@
 	import { t } from "$lib/i18n/index.js";
 	import { cn } from "$lib/utils.js";
 	import { page } from "$app/state";
+	import { applyAction, deserialize, type ActionResult } from "$app/forms";
+	import type { PageProps } from "./$types";
 	import type {
 		RoleRecord,
 		ModulePermissionGroup,
 		PermissionAction,
-	} from "$lib/types/index.js";
-	import {
-		isApiSuccess,
-		extractApiErrorMessage,
-		extractUnknownErrorMessage,
-		type ApiResponse,
-		type AccessMatrixData,
-		type RoleAccessDetailData,
-	} from "$lib/types/api.js";
-	import { onMount } from "svelte";
+		AccessMatrixData,
+		RoleAccessDetailData,
+	} from "#lib/contracts/rbac.ts";
 
 	import KeyRoundIcon from "@lucide/svelte/icons/key-round";
 	import ShieldAlertIcon from "@lucide/svelte/icons/shield-alert";
@@ -37,6 +32,8 @@
 	import CheckIcon from "@lucide/svelte/icons/check";
 	import XIcon from "@lucide/svelte/icons/x";
 	import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
+
+	let { data }: PageProps = $props();
 
 	// Live Matrix State from Backend
 	let roles = $state<RoleRecord[]>([]);
@@ -53,6 +50,20 @@
 	let toast = $state<{ message: string; type: "success" | "error" } | null>(
 		null,
 	);
+
+	let lastHydratedMatrix: AccessMatrixData | null = null;
+	let lastLoadError: string | null = null;
+
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	}
+
+	function isStringArray(value: unknown): value is string[] {
+		return (
+			Array.isArray(value) &&
+			value.every((item) => typeof item === "string")
+		);
+	}
 
 	function showToast(message: string, type: "success" | "error" = "success") {
 		toast = { message, type };
@@ -84,59 +95,45 @@
 		};
 	}
 
-	async function loadAccessMatrix() {
-		isLoading = true;
-		try {
-			const res = await fetch("/api/v1/access/matrix");
-			if (res.ok) {
-				const json = (await res
-					.json()
-					.catch(() => null)) as ApiResponse<AccessMatrixData> | null;
-				if (json && isApiSuccess(json) && json.data) {
-					moduleGroups = json.data.modules;
-					roles = json.data.roles.map(mapBackendRoleToRecord);
-					allPermissionCodes = json.data.allPermissionCodes;
+	// Show load error toast once per distinct error message
+	$effect(() => {
+		const loadError = data.loadError;
+		if (!loadError || loadError === lastLoadError) return;
+		lastLoadError = loadError;
+		showToast(loadError, "error");
+	});
 
-					const permMap: Record<string, string[]> = {};
-					for (const r of json.data.roles) {
-						permMap[r.key] = [...r.permissionCodes];
-					}
-					rolePermissions = permMap;
+	// Hydrate matrix state from server load data
+	$effect(() => {
+		const matrix = data.matrix;
 
-					// Initialize or preserve selected role
-					const paramRole = page.url.searchParams.get("role");
-					if (paramRole && roles.some((r) => r.key === paramRole)) {
-						selectedRoleKey = paramRole;
-					} else if (
-						roles.length > 0 &&
-						!roles.some((r) => r.key === selectedRoleKey)
-					) {
-						selectedRoleKey = roles[0].key;
-					}
-					return;
-				}
+		if (matrix && matrix !== lastHydratedMatrix) {
+			lastHydratedMatrix = matrix;
+
+			moduleGroups = matrix.modules;
+
+			const mappedRoles = matrix.roles.map(mapBackendRoleToRecord);
+			roles = mappedRoles;
+			allPermissionCodes = matrix.allPermissionCodes;
+
+			const permMap: Record<string, string[]> = {};
+			for (const r of matrix.roles) {
+				permMap[r.key] = [...r.permissionCodes];
 			}
-			const json = (await res.json().catch(() => null)) as unknown;
-			showToast(
-				extractApiErrorMessage(
-					json,
-					"Gagal memuat matriks hak akses dari server.",
-				),
-				"error",
-			);
-		} catch (err: unknown) {
-			console.error("Error loading access matrix:", err);
-			showToast(
-				extractUnknownErrorMessage(err, "Gagal terhubung ke server."),
-				"error",
-			);
-		} finally {
-			isLoading = false;
-		}
-	}
+			rolePermissions = permMap;
 
-	onMount(() => {
-		loadAccessMatrix();
+			const paramRole = page.url.searchParams.get("role");
+			if (paramRole && mappedRoles.some((r) => r.key === paramRole)) {
+				selectedRoleKey = paramRole;
+			} else if (
+				mappedRoles.length > 0 &&
+				!mappedRoles.some((r) => r.key === selectedRoleKey)
+			) {
+				selectedRoleKey = mappedRoles[0].key;
+			}
+		}
+
+		isLoading = false;
 	});
 
 	// Synchronize URL query param changes if navigation occurs
@@ -233,44 +230,110 @@
 		showToast(t("user.access.revokeAll"), "success");
 	}
 
+	type AccessActionOutcome =
+		| { ok: true; detail: { permissionCodes: string[] } }
+		| { ok: false; message: string };
+
+	async function submitAccessAction(
+		actionName: "resetPermissions" | "savePermissions",
+		formData: FormData,
+	): Promise<AccessActionOutcome> {
+		const response = await fetch(`?/${actionName}`, {
+			method: "POST",
+			body: formData,
+			headers: {
+				accept: "application/json",
+				"x-sveltekit-action": "true",
+			},
+		});
+
+		const serialized = await response.text();
+		let deserialized: unknown = null;
+		try {
+			deserialized = deserialize(serialized);
+		} catch {
+			return { ok: false, message: "Respons server tidak valid." };
+		}
+
+		const result = isRecord(deserialized) ? deserialized : null;
+		if (!result) {
+			return { ok: false, message: "Respons server tidak valid." };
+		}
+
+		const resultType = result.type;
+		const isActionResult =
+			resultType === "success" ||
+			resultType === "failure" ||
+			resultType === "redirect" ||
+			resultType === "error";
+		if (!isActionResult) {
+			return { ok: false, message: "Respons server tidak valid." };
+		}
+
+		await applyAction(result as unknown as ActionResult);
+
+		if (resultType !== "success") {
+			const failureData = isRecord(result.data) ? result.data : null;
+			const failureMessage =
+				failureData &&
+				typeof failureData.message === "string" &&
+				failureData.message.trim().length > 0
+					? failureData.message
+					: "Gagal memproses permintaan.";
+			return { ok: false, message: failureMessage };
+		}
+
+		const successData = isRecord(result.data) ? result.data : null;
+		const detailRecord =
+			successData && isRecord(successData.detail)
+				? successData.detail
+				: null;
+		const permissionCodes =
+			detailRecord && isStringArray(detailRecord.permissionCodes)
+				? detailRecord.permissionCodes
+				: null;
+
+		if (!permissionCodes) {
+			return {
+				ok: false,
+				message: "Respons detail hak akses tidak valid.",
+			};
+		}
+
+		return { ok: true, detail: { permissionCodes } };
+	}
+
 	async function handleResetDefaults() {
 		if (isSuperAdmin || isResetting || !activeRole) return;
 
+		const roleKey = selectedRoleKey;
+		const roleName = activeRole.name;
+		const formData = new FormData();
+		formData.set("roleId", activeRole.id);
+
 		isResetting = true;
 		try {
-			const res = await fetch(
-				`/api/v1/access/roles/${activeRole.id}/reset`,
-				{
-					method: "POST",
-				},
+			const result = await submitAccessAction(
+				"resetPermissions",
+				formData,
 			);
 
-			const json = (await res
-				.json()
-				.catch(() => null)) as ApiResponse<RoleAccessDetailData> | null;
-
-			if (res.ok && json && isApiSuccess(json)) {
-				rolePermissions[selectedRoleKey] = [
-					...json.data.permissionCodes,
-				];
+			if (result.ok) {
+				rolePermissions[roleKey] = [...result.detail.permissionCodes];
 				showToast(
-					t("user.access.toastReset").replace(
-						"{role}",
-						activeRole.name,
-					),
+					t("user.access.toastReset").replace("{role}", roleName),
 					"success",
 				);
 			} else {
-				showToast(
-					extractApiErrorMessage(
-						json,
-						"Gagal mengembalikan hak akses ke default.",
-					),
-					"error",
-				);
+				showToast(result.message, "error");
 			}
 		} catch (err: unknown) {
-			showToast(extractUnknownErrorMessage(err), "error");
+			showToast(
+				err instanceof Error && err.message.length > 0
+					? err.message
+					: "Gagal mengembalikan hak akses ke default.",
+				"error",
+			);
 		} finally {
 			isResetting = false;
 		}
@@ -302,48 +365,37 @@
 	async function handleSave() {
 		if (isSuperAdmin || isSaving || !activeRole) return;
 
+		const roleKey = selectedRoleKey;
+		const roleName = activeRole.name;
+		const granted = rolePermissions[roleKey] || [];
+
+		const formData = new FormData();
+		formData.set("roleId", activeRole.id);
+		formData.set("permissionCodes", JSON.stringify(granted));
+
 		isSaving = true;
 		try {
-			const granted = rolePermissions[selectedRoleKey] || [];
-			const res = await fetch(
-				`/api/v1/access/roles/${activeRole.id}/permissions`,
-				{
-					method: "PUT",
-					headers: {
-						"Content-Type": "application/json",
-					},
-					body: JSON.stringify({
-						permissionCodes: granted,
-					}),
-				},
+			const result = await submitAccessAction(
+				"savePermissions",
+				formData,
 			);
 
-			const json = (await res
-				.json()
-				.catch(() => null)) as ApiResponse<RoleAccessDetailData> | null;
-
-			if (res.ok && json && isApiSuccess(json)) {
-				rolePermissions[selectedRoleKey] = [
-					...json.data.permissionCodes,
-				];
+			if (result.ok) {
+				rolePermissions[roleKey] = [...result.detail.permissionCodes];
 				showToast(
-					t("user.access.toastSaved").replace(
-						"{role}",
-						activeRole.name,
-					),
+					t("user.access.toastSaved").replace("{role}", roleName),
 					"success",
 				);
 			} else {
-				showToast(
-					extractApiErrorMessage(
-						json,
-						"Gagal menyimpan konfigurasi hak akses.",
-					),
-					"error",
-				);
+				showToast(result.message, "error");
 			}
 		} catch (err: unknown) {
-			showToast(extractUnknownErrorMessage(err), "error");
+			showToast(
+				err instanceof Error && err.message.length > 0
+					? err.message
+					: "Gagal menyimpan konfigurasi hak akses.",
+				"error",
+			);
 		} finally {
 			isSaving = false;
 		}

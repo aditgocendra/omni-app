@@ -14,16 +14,15 @@
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
 	import { cn } from "$lib/utils.js";
-	import type { RoleRecord, RoleStatus } from "$lib/types/index.js";
-	import {
-		isApiSuccess,
-		extractApiErrorMessage,
-		extractUnknownErrorMessage,
-		type ApiResponse,
-		type RoleDetailData,
-		type BackendRoleStatus,
-	} from "$lib/types/api.js";
-	import { onMount } from "svelte";
+	import type {
+		RoleRecord,
+		RoleStatus,
+		RoleDetailData,
+		BackendRoleStatus,
+	} from "#lib/contracts/rbac.ts";
+	import { applyAction, deserialize } from "$app/forms";
+	import { refreshAll } from "$app/navigation";
+	import type { PageProps } from "./$types";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -40,7 +39,9 @@
 	import XIcon from "@lucide/svelte/icons/x";
 	import LoaderCircleIcon from "@lucide/svelte/icons/loader-circle";
 
-	// Roles State (Live from Backend)
+	let { data }: PageProps = $props();
+
+	// Roles State (Hydrated from server load)
 	let roles = $state<RoleRecord[]>([]);
 	let isLoadingRoles = $state(true);
 	let isSubmitting = $state(false);
@@ -163,6 +164,15 @@
 		};
 	}
 
+	// Hydrate local rows whenever the server load returns a new roles array
+	let lastRolesRef: RoleDetailData[] | null = null;
+	$effect(() => {
+		if (lastRolesRef === data.roles) return;
+		lastRolesRef = data.roles;
+		roles = data.roles.map(mapBackendRoleToRecord);
+		isLoadingRoles = false;
+	});
+
 	// Columns configuration for DataTable
 	const columns = $derived<DataTableColumn<RoleRecord>[]>([
 		{
@@ -207,6 +217,14 @@
 		}, 3500);
 	}
 
+	// Surface server load errors once per new message
+	let lastLoadError: string | null = null;
+	$effect(() => {
+		if (data.loadError === lastLoadError) return;
+		lastLoadError = data.loadError;
+		if (data.loadError) showToast(data.loadError, "error");
+	});
+
 	function resetFilters() {
 		searchQuery = "";
 		statusFilter = "all";
@@ -215,32 +233,16 @@
 		currentPage = 1;
 	}
 
-	// Fetch roles from backend
+	// Reload roles through the server load function
 	async function loadRoles() {
 		isLoadingRoles = true;
 		try {
-			const res = await fetch("/api/v1/roles");
-			if (res.ok) {
-				const json = (await res
-					.json()
-					.catch(() => null)) as ApiResponse<RoleDetailData[]> | null;
-				if (json && isApiSuccess(json) && Array.isArray(json.data)) {
-					roles = json.data.map(mapBackendRoleToRecord);
-					return;
-				}
-			}
-			const json = (await res.json().catch(() => null)) as unknown;
-			showToast(
-				extractApiErrorMessage(
-					json,
-					"Gagal memuat data role dari server.",
-				),
-				"error",
-			);
+			await refreshAll();
 		} catch (err: unknown) {
-			console.error("Error loading roles:", err);
 			showToast(
-				extractUnknownErrorMessage(err, "Gagal terhubung ke server."),
+				err instanceof Error
+					? err.message
+					: "Gagal memuat ulang data role.",
 				"error",
 			);
 		} finally {
@@ -248,9 +250,45 @@
 		}
 	}
 
-	onMount(() => {
-		loadRoles();
-	});
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return (
+			typeof value === "object" && value !== null && !Array.isArray(value)
+		);
+	}
+
+	type RoleActionOutcome = {
+		ok: boolean;
+		message: string | null;
+	};
+
+	async function submitRoleAction(
+		actionName: string,
+		formData: FormData,
+	): Promise<RoleActionOutcome> {
+		const response = await fetch(`?/${actionName}`, {
+			method: "POST",
+			headers: { "x-sveltekit-action": "true" },
+			body: formData,
+		});
+
+		const result = deserialize(await response.text());
+		await applyAction(result);
+
+		if (result.type === "success") {
+			return { ok: true, message: null };
+		}
+
+		if (result.type === "failure") {
+			const payload: unknown = result.data;
+			const message =
+				isRecord(payload) && typeof payload.message === "string"
+					? payload.message
+					: null;
+			return { ok: false, message };
+		}
+
+		return { ok: false, message: null };
+	}
 
 	function openCreateDialog() {
 		createName = "";
@@ -277,39 +315,37 @@
 
 		isSubmitting = true;
 		try {
+			const backendStatus: BackendRoleStatus =
+				createStatus === "active" ? "ACTIVE" : "INACTIVE";
 			const payload = {
 				name,
 				key,
 				description: createDescription.trim(),
-				status: (createStatus === "active"
-					? "ACTIVE"
-					: "INACTIVE") as BackendRoleStatus,
+				status: backendStatus,
 			};
 
-			const res = await fetch("/api/v1/roles", {
-				method: "POST",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify(payload),
-			});
+			const formData = new FormData();
+			formData.set("payload", JSON.stringify(payload));
 
-			const json = (await res
-				.json()
-				.catch(() => null)) as ApiResponse<RoleDetailData> | null;
+			const result = await submitRoleAction("create", formData);
 
-			if (res.ok && json && isApiSuccess(json)) {
+			if (result.ok) {
 				isCreateOpen = false;
 				showToast(t("user.role.toastCreated"), "success");
 				await loadRoles();
 			} else {
 				showToast(
-					extractApiErrorMessage(json, "Gagal membuat role baru."),
+					result.message ?? "Gagal membuat role baru.",
 					"error",
 				);
 			}
 		} catch (err: unknown) {
-			showToast(extractUnknownErrorMessage(err), "error");
+			showToast(
+				err instanceof Error
+					? err.message
+					: "Gagal membuat role baru.",
+				"error",
+			);
 		} finally {
 			isSubmitting = false;
 		}
@@ -338,31 +374,27 @@
 
 		isDeleting = true;
 		try {
-			const res = await fetch(`/api/v1/roles/${roleToDelete.id}`, {
-				method: "DELETE",
-			});
+			const formData = new FormData();
+			formData.set("payload", JSON.stringify({ id: roleToDelete.id }));
 
-			const json = (await res
-				.json()
-				.catch(() => null)) as ApiResponse<unknown> | null;
+			const result = await submitRoleAction("delete", formData);
 
-			if (res.ok && json && isApiSuccess(json)) {
-				isDeleteConfirmOpen = false;
-				roleToDelete = null;
+			isDeleteConfirmOpen = false;
+			roleToDelete = null;
+
+			if (result.ok) {
 				showToast(t("user.role.toastDeleted"), "success");
 				await loadRoles();
 			} else {
-				showToast(
-					extractApiErrorMessage(json, "Gagal menghapus role."),
-					"error",
-				);
-				isDeleteConfirmOpen = false;
-				roleToDelete = null;
+				showToast(result.message ?? "Gagal menghapus role.", "error");
 			}
 		} catch (err: unknown) {
-			showToast(extractUnknownErrorMessage(err), "error");
 			isDeleteConfirmOpen = false;
 			roleToDelete = null;
+			showToast(
+				err instanceof Error ? err.message : "Gagal menghapus role.",
+				"error",
+			);
 		} finally {
 			isDeleting = false;
 		}
@@ -384,21 +416,15 @@
 
 		isTogglingStatus = role.id;
 		try {
-			const res = await fetch(`/api/v1/roles/${role.id}`, {
-				method: "PUT",
-				headers: {
-					"Content-Type": "application/json",
-				},
-				body: JSON.stringify({
-					status: newBackendStatus,
-				}),
-			});
+			const formData = new FormData();
+			formData.set(
+				"payload",
+				JSON.stringify({ id: role.id, status: newBackendStatus }),
+			);
 
-			const json = (await res
-				.json()
-				.catch(() => null)) as ApiResponse<RoleDetailData> | null;
+			const result = await submitRoleAction("updateStatus", formData);
 
-			if (res.ok && json && isApiSuccess(json)) {
+			if (result.ok) {
 				roles = roles.map((r) =>
 					r.id === role.id ? { ...r, status: newStatus } : r,
 				);
@@ -408,12 +434,17 @@
 				);
 			} else {
 				showToast(
-					extractApiErrorMessage(json, "Gagal mengubah status role."),
+					result.message ?? "Gagal mengubah status role.",
 					"error",
 				);
 			}
 		} catch (err: unknown) {
-			showToast(extractUnknownErrorMessage(err), "error");
+			showToast(
+				err instanceof Error
+					? err.message
+					: "Gagal mengubah status role.",
+				"error",
+			);
 		} finally {
 			isTogglingStatus = null;
 		}
