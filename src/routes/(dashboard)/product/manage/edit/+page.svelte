@@ -1,8 +1,8 @@
 <script lang="ts">
-	import { page } from "$app/state";
+	import type { PageProps } from "./$types";
 	import ProductForm from "$lib/components/product/ProductForm.svelte";
 
-	const productId = $derived(page.url.searchParams.get("id") ?? undefined);
+	let { data }: PageProps = $props();
 </script>
 
-<ProductForm mode="edit" {productId} />
+<ProductForm mode="edit" productId={data.productId ?? undefined} initialProduct={data.product} initialLoadError={data.loadError} />

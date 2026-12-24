@@ -162,3 +162,113 @@ export type ProductVariantTarget = {
 	product: ProductRecord;
 	variant: ProductVariant;
 };
+
+// ==========================================
+// Product Detail & Write
+// ==========================================
+
+export type { UploadedImageResult, UploadImageScope } from '#lib/utils/image-upload.ts';
+
+export interface UploadedImage {
+	id: string;
+	imageId?: string;
+	name: string;
+	size: number;
+	url: string;
+	key?: string;
+	file?: File;
+	isPrimary: boolean;
+}
+
+export interface BackendProductDetailCategory {
+	id: string;
+	code: string;
+	name: string;
+}
+
+export interface BackendProductDetailBrand {
+	id: string;
+	name: string;
+	slug: string;
+}
+
+export interface BackendProductDetailImage {
+	id: string;
+	url: string;
+	altText: string | null;
+	sortOrder: number;
+}
+
+export interface BackendProductDetailVariant {
+	id: string;
+	productId: string;
+	sku: string;
+	name: string;
+	costPrice: number;
+	sellingPrice: number;
+	weightGram: number;
+	isDefault: boolean;
+	isActive: boolean;
+	image: string | null;
+	stockOnHand: number;
+}
+
+export interface BackendProductDetail {
+	id: string;
+	categoryId: string;
+	brandId: string | null;
+	name: string;
+	slug: string;
+	thumb: string | null;
+	description: string | null;
+	isActive: boolean;
+	category?: BackendProductDetailCategory | null;
+	brand?: BackendProductDetailBrand | null;
+	images?: BackendProductDetailImage[];
+	variants?: BackendProductDetailVariant[];
+	totalStock?: number;
+}
+
+export type ProductImageInput = {
+	id?: string;
+	url: string;
+	altText: string;
+	sortOrder: number;
+};
+
+export type ProductVariantInput = {
+	id?: string;
+	name: string;
+	sku: string;
+	price: number;
+	costPrice: number;
+	stock: number;
+	weightGram: number;
+	isDefault: boolean;
+	image: string | null;
+};
+
+export type CreateProductPayload = {
+	id: string;
+	categoryId: string;
+	brandId: string | null;
+	warehouseId: string | null;
+	name: string;
+	description?: string;
+	thumb?: string;
+	isActive: boolean;
+	images?: ProductImageInput[];
+	variants: ProductVariantInput[];
+};
+
+export type UpdateProductPayload = {
+	categoryId: string;
+	brandId: string | null;
+	warehouseId: string | null;
+	name: string;
+	description?: string;
+	thumb?: string;
+	isActive: boolean;
+	images: ProductImageInput[];
+	variants: ProductVariantInput[];
+};

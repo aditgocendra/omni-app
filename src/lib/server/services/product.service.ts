@@ -3,12 +3,16 @@ import { BAppError, bAppRequest } from '#lib/server/hono-client.ts';
 import type {
 	ActivateInboundPayload,
 	AddStockBatchPayload,
+	BackendProductDetail,
 	BulkDeleteCategoryResult,
 	BulkDeleteProductResult,
 	CreateCategoryPayload,
+	CreateProductPayload,
 	ProductListQuery,
 	RawProduct,
 	UpdateCategoryPayload,
+	UpdateProductPayload,
+	UploadedImageResult,
 	VariantBatchDetailResponse
 } from '#lib/contracts/product.ts';
 
@@ -17,6 +21,11 @@ const PRODUCT_ENDPOINT = '/api/v1/products';
 const STOCK_BATCHES_ENDPOINT = '/api/v1/inventory/stock/batches';
 const STOCK_BATCH_ENDPOINT = '/api/v1/inventory/stock/batch';
 const STOCK_ACTIVATE_INBOUND_ENDPOINT = '/api/v1/inventory/stock/activate-inbound';
+const UPLOAD_IMAGE_ENDPOINT = '/api/v1/upload/image';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 export async function createCategory(
 	event: RequestEvent,
@@ -173,4 +182,70 @@ export async function activateInboundBatch(
 		method: 'POST',
 		body: JSON.stringify(payload)
 	});
+}
+
+export async function getProductById(
+	event: RequestEvent,
+	id: string
+): Promise<BackendProductDetail> {
+	const data = await bAppRequest<BackendProductDetail | null>(
+		event,
+		`${PRODUCT_ENDPOINT}/${encodeURIComponent(id)}`,
+		{ method: 'GET' }
+	);
+
+	if (!data) {
+		throw new BAppError(404, 'Product not found.');
+	}
+
+	return data;
+}
+
+export async function createProduct(
+	event: RequestEvent,
+	payload: CreateProductPayload
+): Promise<void> {
+	await bAppRequest<unknown>(event, PRODUCT_ENDPOINT, {
+		method: 'POST',
+		body: JSON.stringify(payload)
+	});
+}
+
+export async function updateProduct(
+	event: RequestEvent,
+	id: string,
+	payload: UpdateProductPayload
+): Promise<void> {
+	await bAppRequest<unknown>(event, `${PRODUCT_ENDPOINT}/${encodeURIComponent(id)}`, {
+		method: 'PUT',
+		body: JSON.stringify(payload)
+	});
+}
+
+export async function uploadProductImage(
+	event: RequestEvent,
+	formData: FormData
+): Promise<UploadedImageResult> {
+	const data = await bAppRequest<unknown>(event, UPLOAD_IMAGE_ENDPOINT, {
+		method: 'POST',
+		body: formData
+	});
+
+	const record = isRecord(data) ? data : null;
+	const imageId = record?.imageId;
+	const url = record?.url;
+	const key = record?.key;
+
+	if (
+		typeof imageId !== 'string' ||
+		imageId.length === 0 ||
+		typeof url !== 'string' ||
+		url.length === 0 ||
+		typeof key !== 'string' ||
+		key.length === 0
+	) {
+		throw new BAppError(502, 'Invalid upload response.');
+	}
+
+	return { imageId, url, key };
 }

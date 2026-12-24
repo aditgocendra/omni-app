@@ -182,7 +182,7 @@ export async function uploadImageToBackend(
 		formData.append("productId", options.productId);
 	}
 
-	const res = await fetch("/api/v1/upload/image", {
+	const res = await fetch("/api/upload/image", {
 		method: "POST",
 		body: formData,
 	});

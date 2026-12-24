@@ -10,9 +10,19 @@
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import { t } from "$lib/i18n/index.js";
 	import { goto } from "$app/navigation";
+	import { applyAction, deserialize } from "$app/forms";
 	import { getMasterState } from "$lib/state/master.svelte.js";
 	import { onMount, onDestroy, tick, untrack } from "svelte";
-	import type { ProductStatus, ProductVariant } from "$lib/types/index.js";
+	import type {
+		BackendProductDetail,
+		CreateProductPayload,
+		ProductImageInput,
+		ProductStatus,
+		ProductVariant,
+		ProductVariantInput,
+		UpdateProductPayload,
+		UploadedImage,
+	} from "#lib/contracts/product.ts";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import Trash2Icon from "@lucide/svelte/icons/trash-2";
@@ -38,59 +48,30 @@
 		type ImageValidationErrorCode,
 	} from "$lib/utils/image-upload.js";
 
-	interface UploadedImage {
-		id: string;
-		imageId?: string;
-		name: string;
-		size: number;
-		url: string;
-		key?: string;
-		file?: File;
-		isPrimary: boolean;
-	}
-
-	interface BackendProductDetail {
-		id: string;
-		categoryId: string;
-		brandId: string | null;
-		name: string;
-		slug: string;
-		thumb: string | null;
-		description: string | null;
-		isActive: boolean;
-		category?: { id: string; code: string; name: string } | null;
-		brand?: { id: string; name: string; slug: string } | null;
-		images?: Array<{
-			id: string;
-			url: string;
-			altText: string | null;
-			sortOrder: number;
-		}>;
-		variants?: Array<{
-			id: string;
-			productId: string;
-			sku: string;
-			name: string;
-			costPrice: number;
-			sellingPrice: number;
-			weightGram: number;
-			isDefault: boolean;
-			isActive: boolean;
-			image: string | null;
-			stockOnHand: number;
-		}>;
-		totalStock?: number;
-	}
-
 	interface Props {
 		mode: "create" | "edit";
 		productId?: string;
+		initialProduct?: BackendProductDetail | null;
+		initialLoadError?: string | null;
 	}
 
-	let { mode, productId }: Props = $props();
+	let {
+		mode,
+		productId,
+		initialProduct = null,
+		initialLoadError = null,
+	}: Props = $props();
 
-	let isLoadingProduct = $state(false);
-	let loadError = $state<string | null>(null);
+	const isLoadingProduct = false;
+	const loadError = $derived(
+		mode !== "edit"
+			? null
+			: !productId
+				? t("product.edit.notFound")
+				: initialLoadError === "NOT_FOUND"
+					? t("product.edit.notFound")
+					: initialLoadError,
+	);
 	let isNoWarehouseDialogOpen = $state(false);
 	let isErrorDialogOpen = $state(false);
 	let errorDialogTitle = $state("");
@@ -102,54 +83,134 @@
 		isErrorDialogOpen = true;
 	}
 
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return (
+			typeof value === "object" &&
+			value !== null &&
+			!Array.isArray(value)
+		);
+	}
+
+	function isUnknownArray(value: unknown): value is unknown[] {
+		return Array.isArray(value);
+	}
+
 	function extractFriendlyErrorMessage(
 		payload: unknown,
 		fallback: string,
 	): string {
-		if (!payload || typeof payload !== "object") return fallback;
-		const obj = payload as {
-			message?: unknown;
-			error?: {
-				issues?: Array<{
-					path?: Array<string | number>;
-					message?: string;
-				}>;
-			};
-		};
+		const record = isRecord(payload) ? payload : null;
+		if (!record) return fallback;
 
-		if (
-			obj.error &&
-			Array.isArray(obj.error.issues) &&
-			obj.error.issues.length > 0
-		) {
-			const first = obj.error.issues[0];
+		const errorRaw = record.error;
+		const errorRecord = isRecord(errorRaw) ? errorRaw : null;
+		const errorsRaw = record.errors;
+		const errorsRecord = isRecord(errorsRaw) ? errorsRaw : null;
+		const issueSources = [errorRecord, errorsRecord, record];
+
+		for (const source of issueSources) {
+			if (!source) continue;
+			const issues = source.issues;
+			if (!isUnknownArray(issues) || issues.length === 0) continue;
+			const firstRaw = issues[0];
+			const first = isRecord(firstRaw) ? firstRaw : null;
+			if (!first) continue;
+			const rawPath = first.path;
+			const pathParts: Array<string | number> = [];
+			if (isUnknownArray(rawPath)) {
+				for (const part of rawPath) {
+					if (typeof part === "string" || typeof part === "number") {
+						pathParts.push(part);
+					}
+				}
+			}
 			const field =
-				Array.isArray(first.path) && first.path.length > 0
-					? `${first.path.join(".")}: `
-					: "";
-			if (first.message) {
-				return `${field}${first.message}`;
+				pathParts.length > 0 ? `${pathParts.join(".")}: ` : "";
+			const issueMessageRaw = first.message;
+			const issueMessage =
+				typeof issueMessageRaw === "string" ? issueMessageRaw : "";
+			if (issueMessage) {
+				return `${field}${issueMessage}`;
 			}
 		}
 
-		if (typeof obj.message === "string" && obj.message.trim()) {
-			const raw = obj.message.trim();
+		const rawMessageValue = record.message;
+		const rawMessage =
+			typeof rawMessageValue === "string"
+				? rawMessageValue.trim()
+				: "";
+		if (rawMessage) {
 			// Guard against raw Prisma/stack/code traces leaking into UI
 			const looksLikeRawCode =
-				raw.includes("invocation in") ||
-				raw.includes("tx.") ||
-				raw.includes("prisma.") ||
-				/[A-Za-z]:\\/.test(raw);
+				rawMessage.includes("invocation in") ||
+				rawMessage.includes("tx.") ||
+				rawMessage.includes("prisma.") ||
+				/[A-Za-z]:\\/.test(rawMessage);
 			if (looksLikeRawCode) {
-				if (raw.toLowerCase().includes("sku")) {
+				if (rawMessage.toLowerCase().includes("sku")) {
 					return "Duplicate SKU detected. Each product variant must have a unique SKU.";
 				}
 				return fallback;
 			}
-			return raw;
+			return rawMessage;
 		}
 
 		return fallback;
+	}
+
+	type SubmitSaveResult =
+		| { ok: true; data: Record<string, unknown> | null }
+		| {
+				ok: false;
+				data: Record<string, unknown> | null;
+				message: string;
+			};
+
+	async function submitSaveAction(
+		formData: FormData,
+	): Promise<SubmitSaveResult> {
+		const res = await fetch("?/save", {
+			method: "POST",
+			headers: {
+				accept: "application/json",
+				"x-sveltekit-action": "true",
+			},
+			body: formData,
+		});
+
+		const result = deserialize(await res.text());
+		await applyAction(result);
+
+		if (result.type === "success") {
+			const successRaw: unknown = result.data;
+			const successData = isRecord(successRaw) ? successRaw : null;
+			return { ok: true, data: successData };
+		}
+
+		if (result.type === "failure") {
+			const failureRaw: unknown = result.data;
+			const errData = isRecord(failureRaw) ? failureRaw : null;
+			const failureMessageValue = errData?.message;
+			const failureMessage =
+				typeof failureMessageValue === "string"
+					? failureMessageValue
+					: "";
+			return {
+				ok: false,
+				data: errData,
+				message: failureMessage,
+			};
+		}
+
+		if (result.type === "error") {
+			return {
+				ok: false,
+				data: null,
+				message: "Unexpected server error.",
+			};
+		}
+
+		return { ok: false, data: null, message: "" };
 	}
 
 	let name = $state("");
@@ -296,98 +357,87 @@
 		return common || first;
 	}
 
-	async function loadProductForEdit(id: string) {
-		isLoadingProduct = true;
-		loadError = null;
-		try {
-			const res = await fetch(`/api/v1/products/${id}`);
-			if (!res.ok) {
-				loadError = t("product.edit.notFound");
-				return;
-			}
-			const json = (await res.json()) as {
-				success?: boolean;
-				data?: BackendProductDetail;
-			};
-			const data = json.data;
-			if (!data) {
-				loadError = t("product.edit.notFound");
-				return;
-			}
+	let lastHydratedKey: string | null = null;
 
-			name = data.name;
-			selectedCategoryId = data.categoryId;
-			category =
-				buildCategoryBreadcrumb(data.categoryId) ||
-				(data.category ? data.category.name : "");
-			merk = data.brandId || "";
-			description = data.description || "";
-			status = data.isActive ? "active" : "disable";
-
-			const mappedImages: UploadedImage[] = (data.images ?? []).map(
-				(img, idx) => ({
-					id: img.id,
-					imageId: img.id,
-					name: img.altText || `Image ${idx + 1}`,
-					size: 0,
-					url: img.url,
-					isPrimary: data.thumb ? img.url === data.thumb : idx === 0,
-				}),
-			);
-			if (
-				mappedImages.length > 0 &&
-				!mappedImages.some((img) => img.isPrimary)
-			) {
-				mappedImages[0].isPrimary = true;
-			}
-			uploadedImages = mappedImages;
-			imageUrl = data.thumb || mappedImages[0]?.url || "";
-
-			const backendVariants = data.variants ?? [];
-			const derivedPrefix = deriveSkuPrefix(
-				backendVariants.map((v) => v.sku),
-				data.name,
-			);
-			sku = derivedPrefix;
-			const prefixWithDash = derivedPrefix
-				? derivedPrefix.endsWith("-")
-					? derivedPrefix
-					: `${derivedPrefix}-`
-				: "";
-
-			variants = backendVariants.map((v, idx) => {
-				const suffix =
-					prefixWithDash && v.sku.startsWith(prefixWithDash)
-						? v.sku.slice(prefixWithDash.length)
-						: v.sku || `V${idx + 1}`;
-				return {
-					id: v.id,
-					name: v.name,
-					sku: v.sku,
-					skuSuffix: suffix,
-					stock: v.stockOnHand ?? 0,
-					price: v.sellingPrice ?? 0,
-					cost: v.costPrice ?? 0,
-					weight: v.weightGram ?? 0,
-					image: v.image || undefined,
-					status: v.isActive ? "active" : "disable",
-				};
-			});
-
-			price = backendVariants[0]?.sellingPrice ?? 0;
-			initialStock =
-				data.totalStock ??
-				backendVariants.reduce(
-					(sum, v) => sum + (v.stockOnHand ?? 0),
-					0,
-				);
-		} catch (err) {
-			console.error("Failed to load product for edit:", err);
-			loadError = t("product.edit.notFound");
-		} finally {
-			isLoadingProduct = false;
+	$effect(() => {
+		const key = `${productId ?? ""}:${initialProduct?.id ?? ""}`;
+		if (
+			mode !== "edit" ||
+			!initialProduct ||
+			key === lastHydratedKey
+		) {
+			return;
 		}
-	}
+		lastHydratedKey = key;
+
+		const data = initialProduct;
+		name = data.name;
+		selectedCategoryId = data.categoryId;
+		category =
+			buildCategoryBreadcrumb(data.categoryId) ||
+			(data.category ? data.category.name : "");
+		merk = data.brandId || "";
+		description = data.description || "";
+		status = data.isActive ? "active" : "disable";
+
+		const mappedImages: UploadedImage[] = (data.images ?? []).map(
+			(img, idx) => ({
+				id: img.id,
+				imageId: img.id,
+				name: img.altText || `Image ${idx + 1}`,
+				size: 0,
+				url: img.url,
+				isPrimary: data.thumb ? img.url === data.thumb : idx === 0,
+			}),
+		);
+		if (
+			mappedImages.length > 0 &&
+			!mappedImages.some((img) => img.isPrimary)
+		) {
+			mappedImages[0].isPrimary = true;
+		}
+		uploadedImages = mappedImages;
+		imageUrl = data.thumb || mappedImages[0]?.url || "";
+
+		const backendVariants = data.variants ?? [];
+		const derivedPrefix = deriveSkuPrefix(
+			backendVariants.map((v) => v.sku),
+			data.name,
+		);
+		sku = derivedPrefix;
+		const prefixWithDash = derivedPrefix
+			? derivedPrefix.endsWith("-")
+				? derivedPrefix
+				: `${derivedPrefix}-`
+			: "";
+
+		variants = backendVariants.map((v, idx) => {
+			const suffix =
+				prefixWithDash && v.sku.startsWith(prefixWithDash)
+					? v.sku.slice(prefixWithDash.length)
+					: v.sku || `V${idx + 1}`;
+			return {
+				id: v.id,
+				name: v.name,
+				sku: v.sku,
+				skuSuffix: suffix,
+				stock: v.stockOnHand ?? 0,
+				price: v.sellingPrice ?? 0,
+				cost: v.costPrice ?? 0,
+				weight: v.weightGram ?? 0,
+				image: v.image || undefined,
+				status: v.isActive ? "active" : "disable",
+			};
+		});
+
+		price = backendVariants[0]?.sellingPrice ?? 0;
+		initialStock =
+			data.totalStock ??
+			backendVariants.reduce(
+				(sum, v) => sum + (v.stockOnHand ?? 0),
+				0,
+			);
+	});
 
 	async function initDropzone() {
 		if (
@@ -435,13 +485,6 @@
 	onMount(async () => {
 		if (backendWarehouses.length === 0) {
 			isNoWarehouseDialogOpen = true;
-		}
-		if (mode === "edit") {
-			if (!productId) {
-				loadError = t("product.edit.notFound");
-			} else {
-				await loadProductForEdit(productId);
-			}
 		}
 		await tick();
 		await initDropzone();
@@ -842,7 +885,7 @@
 			return;
 		}
 
-		// 2. Post to backend API (store relative image keys in DB)
+		// 2. Submit to server action (store relative image keys in DB)
 		try {
 			if (!selectedCategoryId) {
 				showErrorDialog(t("product.create.categoryRequired"));
@@ -856,80 +899,93 @@
 			const primaryThumbPath =
 				primaryImg?.key || primaryImg?.url || imageUrl || undefined;
 
-			const finalImages = uploadedImages.map((img, idx) => ({
-				...(img.imageId && uuidRegex.test(img.imageId)
-					? { id: img.imageId }
-					: {}),
-				url: img.key || img.url,
-				altText: img.name,
-				sortOrder: idx,
-			}));
-
-			const finalVariants = variants.map((v, idx) => {
-				const matchedGalleryImg = v.image
-					? uploadedImages.find(
-							(img) => img.url === v.image || img.key === v.image,
-						)
-					: undefined;
-				const variantImagePath =
-					matchedGalleryImg?.key ||
-					(v.image
-						? uploadedKeyMap.get(v.image) || v.image
-						: undefined);
-				return {
-					...(mode === "edit" && uuidRegex.test(v.id)
-						? { id: v.id }
+			const finalImages: ProductImageInput[] = uploadedImages.map(
+				(img, idx) => ({
+					...(img.imageId && uuidRegex.test(img.imageId)
+						? { id: img.imageId }
 						: {}),
-					name: v.name || `Variant ${idx + 1}`,
-					sku: v.sku || `${formattedPrefix}V${idx + 1}`,
-					price: v.price ?? price ?? 0,
-					costPrice: v.cost ?? 0,
-					stock: v.stock ?? 0,
-					weightGram: v.weight || 0,
-					isDefault: idx === 0,
-					image: variantImagePath || null,
-				};
-			});
-
-			const endpoint =
-				mode === "edit" && productId
-					? `/api/v1/products/${productId}`
-					: "/api/v1/products";
-			const method = mode === "edit" ? "PUT" : "POST";
-
-			const saveRes = await fetch(endpoint, {
-				method,
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					...(mode === "create" ? { id: targetProductId } : {}),
-					categoryId: selectedCategoryId,
-					brandId: merk || null,
-					warehouseId: warehouse || null,
-					name: name.trim(),
-					description: description.trim() || undefined,
-					thumb: primaryThumbPath,
-					isActive: status === "active",
-					images:
-						mode === "edit"
-							? finalImages
-							: finalImages.length > 0
-								? finalImages
-								: undefined,
-					variants: finalVariants,
+					url: img.key || img.url,
+					altText: img.name,
+					sortOrder: idx,
 				}),
-			});
+			);
 
-			if (!saveRes.ok) {
-				const errJson = await saveRes.json().catch(() => null);
-				throw new Error(
-					extractFriendlyErrorMessage(
-						errJson,
-						"Failed to save product. Please check your input and try again.",
-					),
+			const finalVariants: ProductVariantInput[] = variants.map(
+				(v, idx) => {
+					const matchedGalleryImg = v.image
+						? uploadedImages.find(
+								(img) =>
+									img.url === v.image || img.key === v.image,
+							)
+						: undefined;
+					const variantImagePath =
+						matchedGalleryImg?.key ||
+						(v.image
+							? uploadedKeyMap.get(v.image) || v.image
+							: undefined);
+					return {
+						...(mode === "edit" && uuidRegex.test(v.id)
+							? { id: v.id }
+							: {}),
+						name: v.name || `Variant ${idx + 1}`,
+						sku: v.sku || `${formattedPrefix}V${idx + 1}`,
+						price: v.price ?? price ?? 0,
+						costPrice: v.cost ?? 0,
+						stock: v.stock ?? 0,
+						weightGram: v.weight || 0,
+						isDefault: idx === 0,
+						image: variantImagePath || null,
+					};
+				},
+			);
+
+			const payload: CreateProductPayload | UpdateProductPayload =
+				mode === "edit"
+					? {
+							categoryId: selectedCategoryId,
+							brandId: merk || null,
+							warehouseId: warehouse || null,
+							name: name.trim(),
+							description: description.trim() || undefined,
+							thumb: primaryThumbPath,
+							isActive: status === "active",
+							images: finalImages,
+							variants: finalVariants,
+						}
+					: {
+							id: targetProductId,
+							categoryId: selectedCategoryId,
+							brandId: merk || null,
+							warehouseId: warehouse || null,
+							name: name.trim(),
+							description: description.trim() || undefined,
+							thumb: primaryThumbPath,
+							isActive: status === "active",
+							images:
+								finalImages.length > 0
+									? finalImages
+									: undefined,
+							variants: finalVariants,
+						};
+
+			const formData = new FormData();
+			formData.set("payload", JSON.stringify(payload));
+			if (mode === "edit" && productId) {
+				formData.set("id", productId);
+			}
+
+			const result = await submitSaveAction(formData);
+			if (!result.ok) {
+				const friendlyMessage = extractFriendlyErrorMessage(
+					result.data ?? { message: result.message },
+					"Failed to save product. Please check your input and try again.",
 				);
+				showErrorDialog(friendlyMessage);
+				isSubmitting = false;
+				return;
 			}
 		} catch (err: unknown) {
-			console.error("Failed to post product to backend:", err);
+			console.error("Failed to submit product action:", err);
 			const msg =
 				err instanceof Error
 					? err.message
@@ -946,9 +1002,7 @@
 			{ name },
 		);
 
-		setTimeout(() => {
-			goto("/product/manage");
-		}, 1000);
+		setTimeout(() => void goto("/product/manage"), 1000);
 	}
 </script>
 
