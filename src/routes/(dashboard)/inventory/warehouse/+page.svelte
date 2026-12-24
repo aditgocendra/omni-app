@@ -16,8 +16,10 @@
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
 	import { invalidate } from "$app/navigation";
+	import { applyAction, deserialize } from "$app/forms";
+	import type { PageProps } from "./$types";
 	import { getMasterState } from "$lib/state/master.svelte.js";
-	import type { WarehouseRecord } from "$lib/types/index.js";
+	import type { WarehouseRecord, WarehouseWritePayload } from "#lib/contracts/inventory.ts";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -33,23 +35,11 @@
 	import CheckIcon from "@lucide/svelte/icons/check";
 	import Loader2Icon from "@lucide/svelte/icons/loader-2";
 	import UserCheckIcon from "@lucide/svelte/icons/user-check";
-	import { onMount } from "svelte";
 
-	interface WarehouseAdminUser {
-		id: string;
-		username: string;
-		fullName: string | null;
-		email: string;
-		role?: {
-			id: string;
-			key: string;
-			name: string;
-		};
-	}
+	let { data }: PageProps = $props();
+	const warehouseAdmins = $derived(data.admins);
 
 	const master = getMasterState();
-	let warehouseAdminUsers = $state<WarehouseAdminUser[]>([]);
-	let isLoadingAdmins = $state(false);
 	const isLoadingWarehouses = false;
 	let isSubmitting = $state(false);
 
@@ -75,26 +65,95 @@
 		})),
 	);
 
-	// Load users filtered by role key 'warehouse_admin'
-	async function loadWarehouseAdmins() {
-		isLoadingAdmins = true;
-		try {
-			const res = await fetch("/api/v1/users?role=warehouse_admin&limit=100");
-			if (res.ok) {
-				const json = await res.json();
-				const items = json?.data?.items || json?.data || [];
-				warehouseAdminUsers = Array.isArray(items) ? items : [];
-			}
-		} catch (e) {
-			console.error("Failed to load warehouse admins:", e);
-		} finally {
-			isLoadingAdmins = false;
-		}
+	interface WarehouseActionSuccess {
+		ok: true;
+		deletedCount: number | null;
+		firstError: string | null;
 	}
 
-	onMount(() => {
-		loadWarehouseAdmins();
-	});
+	interface WarehouseActionFailure {
+		ok: false;
+		message: string | null;
+	}
+
+	type WarehouseActionOutcome = WarehouseActionSuccess | WarehouseActionFailure;
+
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	}
+
+	function extractActionFailureMessage(payload: unknown): string | null {
+		const record = isRecord(payload) ? payload : null;
+		const messageValue = record?.message;
+		if (typeof messageValue === "string" && messageValue.trim().length > 0) {
+			return messageValue;
+		}
+		const firstErrorValue = record?.firstError;
+		if (typeof firstErrorValue === "string" && firstErrorValue.trim().length > 0) {
+			return firstErrorValue;
+		}
+		return null;
+	}
+
+	async function submitWarehouseAction(
+		actionName: string,
+		formData: FormData,
+	): Promise<WarehouseActionOutcome> {
+		try {
+			const res = await fetch(`?/${actionName}`, {
+				method: "POST",
+				headers: {
+					accept: "application/json",
+					"x-sveltekit-action": "true",
+				},
+				body: formData,
+			});
+			const result = deserialize(await res.text());
+			await applyAction(result);
+
+			if (result.type === "success") {
+				await invalidate("app:master-data");
+				const dataValue: unknown = result.data;
+				const record = isRecord(dataValue) ? dataValue : null;
+				const deletedCountValue = record?.deletedCount;
+				const firstErrorValue = record?.firstError;
+				return {
+					ok: true,
+					deletedCount: typeof deletedCountValue === "number" ? deletedCountValue : null,
+					firstError:
+						typeof firstErrorValue === "string" && firstErrorValue.trim().length > 0
+							? firstErrorValue
+							: null,
+				};
+			}
+
+			if (result.type === "failure") {
+				const dataValue: unknown = result.data;
+				return { ok: false, message: extractActionFailureMessage(dataValue) };
+			}
+
+			if (result.type === "error") {
+				const errorValue: unknown = result.error;
+				if (errorValue instanceof Error && errorValue.message.trim().length > 0) {
+					return { ok: false, message: errorValue.message };
+				}
+				if (typeof errorValue === "string" && errorValue.trim().length > 0) {
+					return { ok: false, message: errorValue };
+				}
+				return { ok: false, message: null };
+			}
+
+			return { ok: true, deletedCount: null, firstError: null };
+		} catch (cause: unknown) {
+			if (cause instanceof Error && cause.message.trim().length > 0) {
+				return { ok: false, message: cause.message };
+			}
+			if (typeof cause === "string" && cause.trim().length > 0) {
+				return { ok: false, message: cause };
+			}
+			return { ok: false, message: null };
+		}
+	}
 
 	// Search, Sort & Pagination state
 	let searchQuery = $state("");
@@ -247,29 +306,24 @@
 
 			isSubmitting = true;
 			try {
-				const res = await fetch("/api/v1/inventory/warehouses", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						code: cleanedCode,
-						name: formName.trim(),
-						userId: assignedUserId,
-						address: formAddress.trim() || null,
-						isActive: formIsActive,
-					}),
-				});
+				const payload: WarehouseWritePayload = {
+					code: cleanedCode,
+					name: formName.trim(),
+					userId: assignedUserId,
+					address: formAddress.trim() || null,
+					isActive: formIsActive,
+				};
+				const formData = new FormData();
+				formData.set("payload", JSON.stringify(payload));
 
-				const json = await res.json();
-				if (!res.ok) {
-					throw new Error(json.message || t("warehouse.manage.toastCreateError"));
+				const outcome = await submitWarehouseAction("create", formData);
+				if (!outcome.ok) {
+					showToast(outcome.message ?? t("warehouse.manage.toastCreateError"));
+					return;
 				}
 
 				showToast(t("warehouse.manage.toastCreated", { name: formName.trim(), code: cleanedCode }));
 				isFormModalOpen = false;
-				await invalidate("app:master-data");
-			} catch (e: any) {
-				console.error("Create warehouse failed:", e);
-				showToast(e.message || t("warehouse.manage.toastCreateError"));
 			} finally {
 				isSubmitting = false;
 			}
@@ -279,28 +333,24 @@
 
 			isSubmitting = true;
 			try {
-				const res = await fetch(`/api/v1/inventory/warehouses/${selectedWarehouse.id}`, {
-					method: "PUT",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						name: formName.trim(),
-						userId: assignedUserId,
-						address: formAddress.trim() || null,
-						isActive: formIsActive,
-					}),
-				});
+				const payload: WarehouseWritePayload = {
+					name: formName.trim(),
+					userId: assignedUserId,
+					address: formAddress.trim() || null,
+					isActive: formIsActive,
+				};
+				const formData = new FormData();
+				formData.set("id", selectedWarehouse.id);
+				formData.set("payload", JSON.stringify(payload));
 
-				const json = await res.json();
-				if (!res.ok) {
-					throw new Error(json.message || t("warehouse.manage.toastUpdateError"));
+				const outcome = await submitWarehouseAction("update", formData);
+				if (!outcome.ok) {
+					showToast(outcome.message ?? t("warehouse.manage.toastUpdateError"));
+					return;
 				}
 
 				showToast(t("warehouse.manage.toastUpdated", { name: formName.trim() }));
 				isFormModalOpen = false;
-				await invalidate("app:master-data");
-			} catch (e: any) {
-				console.error("Update warehouse failed:", e);
-				showToast(e.message || t("warehouse.manage.toastUpdateError"));
 			} finally {
 				isSubmitting = false;
 			}
@@ -334,37 +384,37 @@
 
 	async function handleConfirmDelete() {
 		if (warehouseToDelete) {
+			const targetId = warehouseToDelete.id;
 			const targetName = warehouseToDelete.name || warehouseToDelete.warehouse;
-			try {
-				const res = await fetch(`/api/v1/inventory/warehouses/${warehouseToDelete.id}`, {
-					method: "DELETE",
-				});
-				const json = await res.json();
-				if (!res.ok) {
-					throw new Error(json.message || t("warehouse.manage.toastDeleteError"));
-				}
+			const formData = new FormData();
+			formData.set("id", targetId);
+
+			const outcome = await submitWarehouseAction("delete", formData);
+			if (outcome.ok) {
 				showToast(t("warehouse.manage.toastDeleted", { name: targetName }));
-				await invalidate("app:master-data");
-			} catch (e: any) {
-				console.error("Delete warehouse failed:", e);
-				showToast(e.message || t("warehouse.manage.toastDeleteError"));
+				selectedIds = selectedIds.filter((id) => String(id) !== targetId);
+			} else {
+				showToast(outcome.message ?? t("warehouse.manage.toastDeleteError"));
 			}
-			selectedIds = selectedIds.filter((id) => id !== warehouseToDelete?.id);
 		} else {
 			const count = selectedIds.length;
-			try {
-				await Promise.all(
-					selectedIds.map((id) =>
-						fetch(`/api/v1/inventory/warehouses/${id}`, { method: "DELETE" })
-					)
+			const ids = selectedIds.map((id) => String(id));
+			const formData = new FormData();
+			formData.set("ids", JSON.stringify(ids));
+
+			const outcome = await submitWarehouseAction("deleteMany", formData);
+			if (outcome.ok) {
+				const deletedCount = outcome.deletedCount ?? count;
+				const successMessage = t("warehouse.manage.toastBulkDeleted", { count: deletedCount });
+				showToast(
+					outcome.firstError
+						? `${successMessage}: ${outcome.firstError}`
+						: successMessage,
 				);
-				showToast(t("warehouse.manage.toastBulkDeleted", { count }));
-				await invalidate("app:master-data");
-			} catch (e: any) {
-				console.error("Bulk delete warehouses failed:", e);
-				showToast(t("warehouse.manage.toastDeleteError"));
+				selectedIds = [];
+			} else {
+				showToast(outcome.message ?? t("warehouse.manage.toastDeleteError"));
 			}
-			selectedIds = [];
 		}
 		warehouseToDelete = null;
 		isDeleteModalOpen = false;
@@ -376,6 +426,15 @@
 </svelte:head>
 
 <div class="space-y-6">
+	{#if data.adminsLoadError}
+		<div
+			role="alert"
+			class="flex items-center gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-xs text-destructive"
+		>
+			<span class="font-medium">{data.adminsLoadError}</span>
+		</div>
+	{/if}
+
 	<!-- Toast Feedback Notification -->
 	{#if toastMessage}
 		<div
@@ -696,12 +755,6 @@
 						<UserCheckIcon class="size-3.5 text-primary" />
 						{t("warehouse.manage.managerLabel")}
 					</Label>
-					{#if isLoadingAdmins}
-						<span class="flex items-center gap-1 text-[11px] text-muted-foreground">
-							<Loader2Icon class="size-3 animate-spin" />
-							{t("warehouse.manage.loadingUsers")}
-						</span>
-					{/if}
 				</div>
 
 				<Select.Root
@@ -718,7 +771,7 @@
 						<Select.Item value="unassigned" label={t("warehouse.manage.managerUnassigned")}>
 							<span class="text-muted-foreground italic">{t("warehouse.manage.managerUnassigned")}</span>
 						</Select.Item>
-						{#each warehouseAdminUsers as admin (admin.id)}
+						{#each warehouseAdmins as admin (admin.id)}
 							<Select.Item
 								value={admin.id}
 								label={`${admin.fullName || admin.username} (${admin.email})`}

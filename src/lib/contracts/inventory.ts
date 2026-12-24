@@ -299,3 +299,71 @@ export interface BulkDeleteTransferResult {
 	firstError: string | null;
 }
 
+// ==========================================
+// Warehouse Module
+// ==========================================
+
+export interface Warehouse {
+	id: string;
+	code: string;
+	name: string;
+	isActive?: boolean;
+	address?: string | null;
+	userId?: string | null;
+	user?: {
+		id: string;
+		username: string;
+		fullName: string | null;
+		email: string;
+	} | null;
+	createdAt?: string;
+	_count?: {
+		inventories?: number;
+	};
+}
+
+export interface WarehouseRecord {
+	id: string;
+	warehouse: string;
+	products: number;
+	manager: string;
+	createdAt: string;
+	location?: string;
+	code?: string;
+	name?: string;
+	userId?: string | null;
+	address?: string | null;
+	isActive?: boolean;
+	user?: {
+		id: string;
+		username: string;
+		fullName?: string | null;
+		email: string;
+	} | null;
+}
+
+export interface WarehouseAdminOption {
+	id: string;
+	username: string;
+	fullName: string | null;
+	email: string;
+	role?: {
+		id: string;
+		key: string;
+		name: string;
+	};
+}
+
+export interface WarehouseWritePayload {
+	code?: string;
+	name: string;
+	userId: string | null;
+	address: string | null;
+	isActive: boolean;
+}
+
+export interface BulkDeleteWarehouseResult {
+	deletedCount: number;
+	firstError: string | null;
+}
+
