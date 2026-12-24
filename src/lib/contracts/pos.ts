@@ -139,3 +139,187 @@ export function mapFormToPayload(form: PosSettingForm): UpdatePosSettingPayload 
 		allowManualItemDiscount: form.allowManualItemDiscount
 	};
 }
+
+/**
+ * POS cashier & transactions.
+ *
+ * Catalog, checkout receipt, and transaction history shapes mirrored from
+ * `b-app/src/validations/pos-transaction.schema.ts`. Decimals arrive as
+ * strings and are normalized by the helpers below.
+ */
+
+export type PosPaymentMethod = 'CASH' | 'QRIS';
+export type PosTransactionStatus = 'COMPLETED' | 'VOIDED';
+
+export interface PosCatalogItem {
+	variantId: string;
+	productId: string;
+	sku: string;
+	productName: string;
+	variantName: string;
+	categoryId: string;
+	categoryName: string;
+	imageUrl?: string | null;
+	sellingPrice: string | null;
+	stockOnHand: number;
+}
+
+export interface PosCatalogCategory {
+	id: string;
+	code: string;
+	name: string;
+}
+
+export interface PosCatalogResponse {
+	warehouseId: string;
+	items: PosCatalogItem[];
+	categories: PosCatalogCategory[];
+}
+
+export interface CheckoutItemInput {
+	variantId: string;
+	qty: number;
+	discountAmount?: string | number;
+}
+
+export interface CheckoutPayload {
+	warehouseId?: string;
+	paymentMethod: PosPaymentMethod;
+	cashReceived?: string | number;
+	notes?: string;
+	items: CheckoutItemInput[];
+}
+
+export interface PosReceiptBatchAllocation {
+	batchId: string;
+	qty: number;
+	costPrice: string;
+}
+
+export interface PosReceiptItem {
+	id: string;
+	variantId: string;
+	sku: string;
+	productName: string;
+	variantName: string;
+	thumb?: string | null;
+	qty: number;
+	unitPrice: string;
+	discountAmount: string;
+	costPrice: string;
+	lineTotal: string;
+	batchAllocations?: PosReceiptBatchAllocation[] | null;
+}
+
+export interface PosReceiptCashier {
+	id: string;
+	username: string;
+	fullName?: string | null;
+}
+
+export interface PosReceiptWarehouse {
+	id: string;
+	code: string;
+	name: string;
+}
+
+export interface PosReceipt {
+	id: string;
+	code: string;
+	status: PosTransactionStatus;
+	createdAt: string;
+	items: PosReceiptItem[];
+	subtotal: string;
+	discountTotal: string;
+	taxPercentage: string;
+	taxAmount: string;
+	totalAmount: string;
+	paymentMethod: PosPaymentMethod;
+	cashReceived?: string | null;
+	changeDue?: string | null;
+	notes?: string | null;
+	autoPrintReceipt: boolean;
+	cashier: PosReceiptCashier;
+	warehouse: PosReceiptWarehouse;
+}
+
+export interface GetCashierCatalogParams {
+	warehouseId?: string;
+	search?: string;
+	categoryId?: string;
+}
+
+export interface PosTransactionListItem {
+	id: string;
+	code: string;
+	status: PosTransactionStatus;
+	createdAt: string;
+	paymentMethod: PosPaymentMethod;
+	subtotal: string;
+	discountTotal: string;
+	taxAmount: string;
+	totalAmount: string;
+	totalQty?: number;
+	notes?: string | null;
+	voidedAt?: string | null;
+	cashier: PosReceiptCashier;
+	warehouse: PosReceiptWarehouse;
+}
+
+export interface PosTransactionsMeta {
+	page: number;
+	limit: number;
+	total: number;
+	totalPages: number;
+}
+
+export interface PosTransactionsResponse {
+	items: PosTransactionListItem[];
+	meta: PosTransactionsMeta;
+}
+
+export interface GetPosTransactionsParams {
+	page?: number;
+	limit?: number;
+	search?: string;
+	warehouseId?: string;
+	sortOrder?: string;
+}
+
+export interface PosTransactionDetail extends PosReceipt {
+	voidedAt?: string | null;
+}
+
+/** Converts a backend decimal string (or number) into a finite number. */
+export function toNumber(decimal: string | number | null | undefined): number {
+	if (decimal === null || decimal === undefined) return 0;
+	if (typeof decimal === 'number') {
+		return Number.isFinite(decimal) ? decimal : 0;
+	}
+	const raw = decimal.trim().replace(',', '.');
+	if (raw.length === 0) return 0;
+	const numeric = Number(raw);
+	return Number.isFinite(numeric) ? numeric : 0;
+}
+
+/** Rounds to 2 decimals using HALF_UP (away from zero on ties). */
+export function round2(value: number): number {
+	if (!Number.isFinite(value)) return 0;
+	const sign = value < 0 ? -1 : 1;
+	const scaled = Math.abs(value) * 100;
+	// Epsilon guards binary float artifacts like 1.005 * 100 = 100.49999999999999.
+	const rounded = Math.round(scaled + Number.EPSILON * scaled);
+	return (sign * rounded) / 100;
+}
+
+/** Formats a number or decimal string as Indonesian Rupiah without decimals. */
+export function formatRupiah(amount?: number | string | null): string {
+	const numeric = toNumber(amount);
+	return new Intl.NumberFormat('id-ID', {
+		style: 'currency',
+		currency: 'IDR',
+		minimumFractionDigits: 0,
+		maximumFractionDigits: 0
+	}).format(numeric);
+}
+

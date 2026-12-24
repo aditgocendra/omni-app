@@ -8,19 +8,22 @@
 	import { t } from "$lib/i18n/index.js";
 	import { onMount, tick } from "svelte";
 	import { SvelteSet } from "svelte/reactivity";
-	import { getPosSettings, type PosSettingDto } from "$lib/data/pos-setting.js";
+	import { applyAction, deserialize } from "$app/forms";
+	import type { PageProps } from "./$types";
+	import { ApiClientError } from "#lib/api/http.ts";
+	import { fetchCashierCatalog } from "#lib/api/pos.ts";
 	import {
-		checkoutPosTransaction,
 		formatRupiah,
-		getCashierCatalog,
 		round2,
 		toNumber,
 		type CheckoutItemInput,
+		type CheckoutPayload,
 		type PosCatalogCategory,
 		type PosCatalogItem,
 		type PosPaymentMethod,
 		type PosReceipt,
-	} from "$lib/data/pos-cashier.js";
+		type PosSettingDto,
+	} from "#lib/contracts/pos.ts";
 	import { getMasterState } from "$lib/state/master.svelte.js";
 	import { authStore } from "$lib/stores/auth.svelte.js";
 
@@ -52,7 +55,14 @@
 		maxStock: number;
 	}
 
+	interface CashierActionOutcome {
+		receipt: PosReceipt | null;
+		message: string | null;
+	}
+
 	const master = getMasterState();
+
+	let { data }: PageProps = $props();
 
 	let settings = $state<PosSettingDto | null>(null);
 	let warehouseId = $state("");
@@ -62,6 +72,7 @@
 	let catalogRequestId = 0;
 	let catalogInitialized = false;
 	let lastSearchQuery = "";
+	let hasHydratedLoad = false;
 
 	const failedImages = new SvelteSet<string>();
 
@@ -110,7 +121,6 @@
 	);
 
 	onMount(() => {
-		void initialize();
 		const interval = setInterval(() => {
 			currentTime = new Date().toLocaleTimeString("id-ID", {
 				hour: "2-digit",
@@ -154,6 +164,26 @@
 	);
 
 	$effect(() => {
+		if (hasHydratedLoad) return;
+		hasHydratedLoad = true;
+
+		settings = data.settings;
+		if (data.settingsError) {
+			showToast("error", t("cashier.settingsLoadFailed"));
+		}
+
+		warehouseId =
+			settings?.defaultWarehouseId ??
+			settings?.defaultWarehouse?.id ??
+			master.activeWarehouses[0]?.id ??
+			"";
+
+		catalogInitialized = true;
+		lastSearchQuery = searchQuery.trim();
+		void loadCatalog();
+	});
+
+	$effect(() => {
 		const query = searchQuery.trim();
 		if (!catalogInitialized || query === lastSearchQuery) return;
 
@@ -173,28 +203,17 @@
 		}, 3200);
 	}
 
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	}
+
 	function resolveErrorMessage(error: unknown, fallback: string): string {
+		if (error instanceof ApiClientError && error.message.trim()) {
+			return error.message;
+		}
 		if (error instanceof Error && error.message.trim()) return error.message;
 		if (typeof error === "string" && error.trim()) return error;
 		return fallback;
-	}
-
-	async function initialize() {
-		try {
-			settings = await getPosSettings();
-		} catch {
-			settings = null;
-			showToast("error", t("cashier.settingsLoadFailed"));
-		}
-
-		warehouseId =
-			settings?.defaultWarehouseId ??
-			settings?.defaultWarehouse?.id ??
-			master.activeWarehouses[0]?.id ??
-			"";
-		catalogInitialized = true;
-		lastSearchQuery = searchQuery.trim();
-		await loadCatalog();
 	}
 
 	async function loadCatalog(options: { showSpinner?: boolean } = {}) {
@@ -202,7 +221,7 @@
 		if (options.showSpinner !== false) isLoadingCatalog = true;
 
 		try {
-			const response = await getCashierCatalog({
+			const response = await fetchCashierCatalog({
 				warehouseId: warehouseId || undefined,
 				search: searchQuery.trim() || undefined,
 				categoryId: selectedCategory === "all" ? undefined : selectedCategory,
@@ -230,6 +249,60 @@
 		if (selectedCategory === categoryId) return;
 		selectedCategory = categoryId;
 		void loadCatalog();
+	}
+
+	async function submitCashierAction(
+		actionName: string,
+		formData: FormData,
+	): Promise<CashierActionOutcome> {
+		const response = await fetch(`?/${actionName}`, {
+			method: "POST",
+			body: formData,
+			headers: {
+				accept: "application/json",
+				"x-sveltekit-action": "true",
+			},
+		});
+
+		const result = deserialize(await response.text());
+		await applyAction(result);
+
+		if (result.type === "success") {
+			const rawData: unknown = result.data;
+			const successData = isRecord(rawData) ? rawData : null;
+			const rawReceipt: unknown = successData?.receipt;
+			const receiptRecord = isRecord(rawReceipt) ? rawReceipt : null;
+			return {
+				receipt: receiptRecord
+					? (receiptRecord as unknown as PosReceipt)
+					: null,
+				message: null,
+			};
+		}
+
+		if (result.type === "failure") {
+			const rawData: unknown = result.data;
+			const failureData = isRecord(rawData) ? rawData : null;
+			const rawMessage: unknown = failureData?.message;
+			const message =
+				typeof rawMessage === "string" && rawMessage.trim().length > 0
+					? rawMessage
+					: null;
+			return { receipt: null, message };
+		}
+
+		if (result.type === "error") {
+			const rawError: unknown = result.error;
+			const errorRecord = isRecord(rawError) ? rawError : null;
+			const rawMessage: unknown = errorRecord?.message;
+			const message =
+				typeof rawMessage === "string" && rawMessage.trim().length > 0
+					? rawMessage
+					: null;
+			return { receipt: null, message };
+		}
+
+		return { receipt: null, message: null };
 	}
 
 	function isUnavailable(item: PosCatalogItem): boolean {
@@ -330,14 +403,26 @@
 				return item;
 			});
 
-			const data = await checkoutPosTransaction({
-				warehouseId: warehouseId || undefined,
+			const payload: CheckoutPayload = {
 				paymentMethod,
-				cashReceived: paymentMethod === "CASH" ? cashReceived : undefined,
 				items,
-			});
+			};
+			if (warehouseId) payload.warehouseId = warehouseId;
+			if (paymentMethod === "CASH" && cashReceived !== undefined) {
+				payload.cashReceived = cashReceived;
+			}
 
-			receipt = data;
+			const formData = new FormData();
+			formData.set("payload", JSON.stringify(payload));
+
+			const outcome = await submitCashierAction("checkout", formData);
+			if (!outcome.receipt) {
+				showToast("error", outcome.message ?? t("cashier.checkoutFailed"));
+				return;
+			}
+
+			const nextReceipt = outcome.receipt;
+			receipt = nextReceipt;
 			isReceiptOpen = true;
 			cart = [];
 			cashReceived = undefined;
@@ -345,7 +430,7 @@
 			showToast("success", t("cashier.paymentSuccess"));
 
 			await tick();
-			if (receipt?.autoPrintReceipt) window.print();
+			if (nextReceipt.autoPrintReceipt) window.print();
 		} catch (error) {
 			showToast(
 				"error",

@@ -12,14 +12,16 @@
 	import { getMasterState } from "$lib/state/master.svelte";
 	import {
 		formatRupiah,
-		getPosTransactionById,
-		getPosTransactions,
-		PosCashierServiceError,
 		toNumber,
 		type PosTransactionDetail,
 		type PosTransactionListItem,
 		type PosTransactionsMeta,
-	} from "$lib/data/pos-cashier.js";
+	} from "#lib/contracts/pos.ts";
+	import {
+		fetchPosTransactionById,
+		fetchPosTransactions,
+	} from "#lib/api/pos.ts";
+	import { ApiClientError } from "#lib/api/http.ts";
 
 	import StoreIcon from "@lucide/svelte/icons/store";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -174,7 +176,7 @@
 		const requestId = ++loadRequestId;
 		isLoading = true;
 		try {
-			const response = await getPosTransactions({
+			const response = await fetchPosTransactions({
 				page: params.page,
 				limit: params.limit,
 				search: params.search || undefined,
@@ -187,7 +189,7 @@
 		} catch (error) {
 			if (requestId !== loadRequestId) return;
 			const message =
-				error instanceof PosCashierServiceError
+				error instanceof ApiClientError
 					? error.message
 					: "Gagal memuat riwayat transaksi POS.";
 			showToast(message, "error");
@@ -253,14 +255,14 @@
 		const requestId = ++detailRequestId;
 		isLoadingDetail = true;
 		try {
-			const detail = await getPosTransactionById(row.id);
+			const detail = await fetchPosTransactionById(row.id);
 			if (requestId !== detailRequestId) return;
 			detailTransaction = detail;
 			isDetailOpen = true;
 		} catch (error) {
 			if (requestId !== detailRequestId) return;
 			const message =
-				error instanceof PosCashierServiceError
+				error instanceof ApiClientError
 					? error.message
 					: "Gagal memuat detail transaksi POS.";
 			showToast(message, "error");
