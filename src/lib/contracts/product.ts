@@ -272,3 +272,30 @@ export type UpdateProductPayload = {
 	images: ProductImageInput[];
 	variants: ProductVariantInput[];
 };
+
+// ==========================================
+// Brand / Merk
+// ==========================================
+
+export const BRAND_NAME_MIN_LENGTH = 2;
+export const BRAND_NAME_MAX_LENGTH = 100;
+
+export interface ProductMerkRecord {
+	id: string;
+	name: string;
+	slug: string;
+	merk: string;
+	products: number;
+	createdAt: string;
+	origin?: string;
+}
+
+export type BrandWritePayload = {
+	name: string;
+	slug?: string;
+};
+
+export type BulkDeleteBrandResult = {
+	deletedCount: number;
+	errors: string[];
+};

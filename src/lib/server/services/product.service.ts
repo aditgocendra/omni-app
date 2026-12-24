@@ -4,6 +4,8 @@ import type {
 	ActivateInboundPayload,
 	AddStockBatchPayload,
 	BackendProductDetail,
+	BrandWritePayload,
+	BulkDeleteBrandResult,
 	BulkDeleteCategoryResult,
 	BulkDeleteProductResult,
 	CreateCategoryPayload,
@@ -17,6 +19,7 @@ import type {
 } from '#lib/contracts/product.ts';
 
 const CATEGORY_ENDPOINT = '/api/v1/products/taxonomy/categories';
+const BRAND_ENDPOINT = '/api/v1/products/taxonomy/brands';
 const PRODUCT_ENDPOINT = '/api/v1/products';
 const STOCK_BATCHES_ENDPOINT = '/api/v1/inventory/stock/batches';
 const STOCK_BATCH_ENDPOINT = '/api/v1/inventory/stock/batch';
@@ -248,4 +251,54 @@ export async function uploadProductImage(
 	}
 
 	return { imageId, url, key };
+}
+
+export async function createBrand(
+	event: RequestEvent,
+	payload: BrandWritePayload
+): Promise<void> {
+	await bAppRequest<unknown>(event, BRAND_ENDPOINT, {
+		method: 'POST',
+		body: JSON.stringify(payload)
+	});
+}
+
+export async function updateBrand(
+	event: RequestEvent,
+	id: string,
+	payload: BrandWritePayload
+): Promise<void> {
+	await bAppRequest<unknown>(event, `${BRAND_ENDPOINT}/${encodeURIComponent(id)}`, {
+		method: 'PUT',
+		body: JSON.stringify(payload)
+	});
+}
+
+export async function deleteBrand(event: RequestEvent, id: string): Promise<void> {
+	await bAppRequest<unknown>(event, `${BRAND_ENDPOINT}/${encodeURIComponent(id)}`, {
+		method: 'DELETE'
+	});
+}
+
+export async function deleteBrands(
+	event: RequestEvent,
+	ids: string[]
+): Promise<BulkDeleteBrandResult> {
+	let deletedCount = 0;
+	const errors: string[] = [];
+
+	for (const id of ids) {
+		try {
+			await deleteBrand(event, id);
+			deletedCount += 1;
+		} catch (err: unknown) {
+			if (err instanceof BAppError) {
+				errors.push(err.message || `ID ${id} failed`);
+			} else {
+				errors.push(err instanceof Error && err.message ? err.message : `ID ${id} error`);
+			}
+		}
+	}
+
+	return { deletedCount, errors };
 }
