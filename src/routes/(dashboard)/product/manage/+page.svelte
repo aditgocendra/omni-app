@@ -14,15 +14,26 @@
 		type DataTableColumn,
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
-	import { goto } from "$app/navigation";
+	import { applyAction, deserialize } from "$app/forms";
+	import { goto, refreshAll } from "$app/navigation";
+	import { page } from "$app/state";
 	import { untrack } from "svelte";
 	import { getMasterState } from "$lib/state/master.svelte.js";
 	import { cn } from "$lib/utils.js";
+	import type { PageProps } from "./$types";
 	import type {
+		AddStockBatchPayload,
 		ProductRecord,
 		ProductStatus,
 		ProductVariant,
-	} from "$lib/types/index.js";
+		ProductVariantTarget,
+		RawProduct,
+		RawProductVariant,
+		VariantBatchDetailResponse,
+		VariantStockBatch,
+	} from "#lib/contracts/product.ts";
+	import { fetchVariantStockBatches } from "#lib/api/product.ts";
+	import { ApiClientError } from "#lib/api/http.ts";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -39,98 +50,76 @@
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import LayersIcon from "@lucide/svelte/icons/layers";
 
+	let { data }: PageProps = $props();
+
 	const master = getMasterState();
-	let isLoading = $state(true);
+	const isLoading = $state(false);
 	const backendCategories = $derived(master.categories);
 	const backendBrands = $derived(master.brands);
 	const backendWarehouses = $derived(master.activeWarehouses);
 
-	async function loadLiveProducts() {
-		try {
-			isLoading = true;
-			const params = new URLSearchParams({ limit: "100" });
-			if (selectedCategory !== "all") {
-				params.set("categoryId", selectedCategory);
-			}
-			if (selectedMerk !== "all") {
-				params.set("brandId", selectedMerk);
-			}
-			if (selectedWarehouse) {
-				params.set("warehouseId", selectedWarehouse);
-			}
-			if (searchQuery.trim()) {
-				params.set("search", searchQuery.trim());
-			}
+	// Filter derived from URL (server load data)
+	const selectedCategory = $derived(data.filters.categoryId || "all");
+	const selectedMerk = $derived(data.filters.brandId || "all");
+	const selectedWarehouse = $derived(data.filters.warehouseId ?? "");
+	const searchQuery = $derived(data.filters.search ?? "");
 
-			const activeWarehouseName =
-				backendWarehouses.find((w) => w.id === selectedWarehouse)
-					?.name || "-";
+	const selectedCategoryBreadcrumb = $derived(
+		selectedCategory === "all"
+			? ""
+			: findCategoryBreadcrumb(master.categoryTree, selectedCategory),
+	);
 
-			const res = await fetch(`/api/v1/products?${params.toString()}`);
-			if (res.ok) {
-				const json = await res.json();
-				if (json.data?.products && Array.isArray(json.data.products)) {
-					const liveProducts: ProductRecord[] =
-						json.data.products.map((p: any) => {
-							const primaryVariant = p.variants?.[0];
-							return {
-								id: p.id,
-								name: p.name,
-								sku:
-									primaryVariant?.sku || p.slug.toUpperCase(),
-								image:
-									p.thumb ||
-									primaryVariant?.image ||
-									"https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=150&auto=format&fit=crop&q=80",
-								category: p.category?.name || "General",
-								merk: p.brand?.name || "-",
-								warehouse: activeWarehouseName,
-								stock: p.totalStock ?? 0,
-								price:
-									primaryVariant?.sellingPrice ??
-									primaryVariant?.price ??
-									0,
-								status: p.isActive ? "active" : "disable",
-								createdAt: new Date(
-									p.createdAt,
-								).toLocaleDateString("id-ID"),
-								variants:
-									p.variants?.map((v: any) => ({
-										id: v.id,
-										name: v.name,
-										sku: v.sku,
-										image: v.image || p.thumb,
-										stock: v.stockOnHand ?? 0,
-										price: v.sellingPrice ?? v.price ?? 0,
-										cost: v.costPrice ?? 0,
-										status: v.isActive
-											? "active"
-											: "disable",
-									})) ?? [],
-							};
-						});
-					products = liveProducts;
-				}
-			}
-		} catch (err) {
-			console.error("Failed to load live products:", err);
-		} finally {
-			isLoading = false;
-		}
-	}
+	let searchInput = $state("");
+	let lastServerSearch = $state<string | undefined>(undefined);
 
-	let products = $state<ProductRecord[]>([]);
+	let products = $derived.by<ProductRecord[]>(() => {
+		const rawProducts: readonly RawProduct[] = Array.isArray(data.products)
+			? data.products
+			: [];
+		const activeWarehouseName =
+			backendWarehouses.find((w) => w.id === selectedWarehouse)?.name ||
+			"-";
+
+		return rawProducts.map((p: RawProduct): ProductRecord => {
+			const primaryVariant = p.variants?.[0];
+			return {
+				id: p.id,
+				name: p.name,
+				sku: primaryVariant?.sku || p.slug.toUpperCase(),
+				image:
+					p.thumb ||
+					primaryVariant?.image ||
+					"https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=150&auto=format&fit=crop&q=80",
+				category: p.category?.name || "General",
+				merk: p.brand?.name || "-",
+				warehouse: activeWarehouseName,
+				stock: p.totalStock ?? 0,
+				price:
+					primaryVariant?.sellingPrice ??
+					primaryVariant?.price ??
+					0,
+				status: p.isActive ? "active" : "disable",
+				createdAt: new Date(p.createdAt).toLocaleDateString("id-ID"),
+				variants:
+					p.variants?.map(
+						(v: RawProductVariant): ProductVariant => ({
+							id: v.id,
+							name: v.name,
+							sku: v.sku,
+							image: v.image || p.thumb || undefined,
+							stock: v.stockOnHand ?? 0,
+							price: v.sellingPrice ?? v.price ?? 0,
+							cost: v.costPrice ?? 0,
+							status: v.isActive ? "active" : "disable",
+						}),
+					) ?? [],
+			};
+		});
+	});
 
 	// Filter, Sort & Pagination states
-	let searchInput = $state("");
-	let searchQuery = $state("");
-	let selectedCategory = $state("all");
-	let selectedCategoryBreadcrumb = $state("");
 	let isCategoryFilterDialogOpen = $state(false);
-	let selectedMerk = $state("all");
-	let selectedWarehouse = $state(
-		untrack(() => master.activeWarehouses[0]?.id ?? ""),
-	);
 	let sortKey = $state<string | null>(null);
 	let sortDirection = $state<"asc" | "desc" | "none">("none");
 	let currentPage = $state(1);
@@ -149,45 +138,17 @@
 	let isAddStockModalOpen = $state(false);
 	let isAddingStock = $state(false);
 	let addStockError = $state<string | null>(null);
-	let addStockTarget = $state<{
-		product: ProductRecord;
-		variant: ProductVariant;
-	} | null>(null);
+	let addStockTarget = $state<ProductVariantTarget | null>(null);
 	let addStockWarehouseId = $state("");
 	let addStockQty = $state(1);
 	let addStockCostPrice = $state(0);
 	let addStockSellingPrice = $state(0);
 
-	interface VariantStockBatch {
-		id: string;
-		status: "ACTIVE" | "INBOUND" | "DEPLETED";
-		initialQty: number;
-		remainingQty: number;
-		costPrice: number;
-		receivedAt: string;
-		createdAt: string;
-		isCurrentFifo: boolean;
-	}
-
-	interface VariantBatchDetailResponse {
-		inventoryId: string | null;
-		warehouseId: string;
-		variantId: string;
-		warehouse: { id: string; code: string; name: string } | null;
-		stockOnHand: number;
-		stockReserved: number;
-		sellingPrice: number;
-		batches: VariantStockBatch[];
-	}
-
 	let isBatchModalOpen = $state(false);
 	let isLoadingBatches = $state(false);
 	let isActivatingInbound = $state(false);
 	let batchError = $state<string | null>(null);
-	let batchTarget = $state<{
-		product: ProductRecord;
-		variant: ProductVariant;
-	} | null>(null);
+	let batchTarget = $state<ProductVariantTarget | null>(null);
 	let batchDetail = $state<VariantBatchDetailResponse | null>(null);
 	let toastMessage = $state<string | null>(null);
 
@@ -213,14 +174,16 @@
 	);
 
 	$effect(() => {
-		if (
-			backendWarehouses.length > 0 &&
-			(!selectedWarehouse ||
-				!backendWarehouses.some((w) => w.id === selectedWarehouse))
-		) {
-			selectedWarehouse = backendWarehouses[0].id;
-		} else if (backendWarehouses.length === 0) {
-			selectedWarehouse = "";
+		const serverSearch = data.filters.search ?? "";
+		if (untrack(() => lastServerSearch) !== serverSearch) {
+			lastServerSearch = serverSearch;
+			searchInput = serverSearch;
+		}
+	});
+
+	$effect(() => {
+		if (data.loadError) {
+			console.error(data.loadError);
 		}
 	});
 
@@ -242,7 +205,7 @@
 		return 0;
 	}
 
-	function formatRupiah(amount?: number): string {
+	function formatRupiah(amount?: number | null): string {
 		if (amount == null) return "-";
 		return new Intl.NumberFormat("id-ID", {
 			style: "currency",
@@ -251,15 +214,170 @@
 		}).format(amount);
 	}
 
-	$effect(() => {
-		searchQuery;
-		selectedCategory;
-		selectedMerk;
-		selectedWarehouse;
+	function isInboundBatch(batch: VariantStockBatch): boolean {
+		return batch.status === "INBOUND" && batch.remainingQty > 0;
+	}
+
+	type CategoryBreadcrumbNode = {
+		id: string;
+		name: string;
+		children?: readonly CategoryBreadcrumbNode[];
+	};
+
+	function findCategoryBreadcrumb(
+		nodes: readonly CategoryBreadcrumbNode[],
+		targetId: string,
+		parents: readonly string[] = [],
+	): string {
+		for (const node of nodes) {
+			const path = [...parents, node.name];
+			if (node.id === targetId) {
+				return path.join(" / ");
+			}
+			const children = node.children ?? [];
+			if (children.length > 0) {
+				const nested = findCategoryBreadcrumb(children, targetId, path);
+				if (nested) return nested;
+			}
+		}
+		return "";
+	}
+
+	function applyFilters(next: {
+		categoryId?: string;
+		brandId?: string;
+		warehouseId?: string;
+		search?: string;
+	}) {
+		const url = new URL(page.url.href);
+
+		if (next.categoryId !== undefined) {
+			if (!next.categoryId || next.categoryId === "all") {
+				url.searchParams.delete("categoryId");
+			} else {
+				url.searchParams.set("categoryId", next.categoryId);
+			}
+		}
+
+		if (next.brandId !== undefined) {
+			if (!next.brandId || next.brandId === "all") {
+				url.searchParams.delete("brandId");
+			} else {
+				url.searchParams.set("brandId", next.brandId);
+			}
+		}
+
+		if (next.warehouseId !== undefined) {
+			if (!next.warehouseId) {
+				url.searchParams.delete("warehouseId");
+			} else {
+				url.searchParams.set("warehouseId", next.warehouseId);
+			}
+		}
+
+		if (next.search !== undefined) {
+			const search = next.search.trim();
+			if (!search) {
+				url.searchParams.delete("search");
+			} else {
+				url.searchParams.set("search", search);
+			}
+		}
+
 		currentPage = 1;
 		selectedIds = [];
-		void loadLiveProducts();
-	});
+		void goto(`${url.pathname}${url.search}`, {
+			replace: true,
+			reset: false,
+		});
+	}
+
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return (
+			typeof value === "object" && value !== null && !Array.isArray(value)
+		);
+	}
+
+	type SubmitProductActionSuccess = {
+		ok: true;
+		data: Record<string, unknown> | null;
+	};
+
+	type SubmitProductActionFailure = {
+		ok: false;
+		status: number;
+		data: Record<string, unknown> | null;
+		message: string;
+	};
+
+	async function submitProductAction(
+		actionName: string,
+		formData: FormData,
+	): Promise<SubmitProductActionSuccess | SubmitProductActionFailure> {
+		try {
+			const res = await fetch(`?/${actionName}`, {
+				method: "POST",
+				headers: {
+					accept: "application/json",
+					"x-sveltekit-action": "true",
+				},
+				body: formData,
+			});
+
+			const result = deserialize(await res.text());
+			await applyAction(result);
+
+			if (result.type === "success") {
+				return {
+					ok: true,
+					data: isRecord(result.data) ? result.data : null,
+				};
+			}
+
+			if (result.type === "failure") {
+				const errData = isRecord(result.data) ? result.data : null;
+				const rawMessage = errData?.message;
+				const rawFirstError = errData?.firstError;
+				const message =
+					(typeof rawMessage === "string" && rawMessage) ||
+					(typeof rawFirstError === "string" && rawFirstError) ||
+					"Action failed.";
+				return {
+					ok: false,
+					status: result.status,
+					data: errData,
+					message,
+				};
+			}
+
+			if (result.type === "error") {
+				return {
+					ok: false,
+					status: 500,
+					data: null,
+					message: "Unexpected server error.",
+				};
+			}
+
+			return {
+				ok: false,
+				status: 500,
+				data: null,
+				message: "Unexpected server error.",
+			};
+		} catch (err: unknown) {
+			const message =
+				err instanceof Error && err.message
+					? err.message
+					: "Unexpected server error.";
+			return {
+				ok: false,
+				status: 500,
+				data: null,
+				message,
+			};
+		}
+	}
 
 	// Table Columns configuration (Sorting on Name and CreatedAt)
 	const columns = $derived<DataTableColumn<ProductRecord>[]>([
@@ -300,28 +418,28 @@
 	const filteredProducts = $derived(products);
 
 	function handleSearch() {
-		searchQuery = searchInput;
+		applyFilters({ search: searchInput });
 	}
 
 	function clearSearch() {
 		searchInput = "";
-		searchQuery = "";
+		applyFilters({ search: "" });
 	}
 
 	function clearCategoryFilter() {
-		selectedCategory = "all";
-		selectedCategoryBreadcrumb = "";
+		applyFilters({ categoryId: "all" });
 	}
 
 	function resetFilters() {
 		searchInput = "";
-		searchQuery = "";
-		selectedCategory = "all";
-		selectedCategoryBreadcrumb = "";
-		selectedMerk = "all";
-		selectedWarehouse = backendWarehouses[0]?.id ?? "";
 		sortKey = null;
 		sortDirection = "none";
+		applyFilters({
+			categoryId: "all",
+			brandId: "all",
+			warehouseId: "",
+			search: "",
+		});
 		showToast(t("product.manage.resetFiltersNotice"));
 	}
 
@@ -374,26 +492,22 @@
 		isAddingStock = true;
 		addStockError = null;
 		try {
-			const res = await fetch("/api/v1/inventory/stock/batch", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					warehouseId: addStockWarehouseId,
-					variantId: addStockTarget.variant.id,
-					qty,
-					costPrice,
-					...(sellingPrice > 0 ? { sellingPrice } : {}),
-					status: "ACTIVE",
-				}),
-			});
+			const payload: AddStockBatchPayload = {
+				warehouseId: addStockWarehouseId,
+				variantId: addStockTarget.variant.id,
+				qty,
+				costPrice,
+				...(sellingPrice > 0 ? { sellingPrice } : {}),
+				status: "ACTIVE",
+			};
+			const formData = new FormData();
+			formData.set("payload", JSON.stringify(payload));
 
-			const json = (await res.json().catch(() => null)) as {
-				message?: string;
-			} | null;
-
-			if (!res.ok) {
+			const result = await submitProductAction("addBatch", formData);
+			if (!result.ok) {
 				addStockError =
-					json?.message || "Failed to add stock batch. Please try again.";
+					result.message ||
+					"Failed to add stock batch. Please try again.";
 				return;
 			}
 
@@ -406,10 +520,13 @@
 					name: variantLabel,
 				}),
 			);
-			await loadLiveProducts();
-		} catch (err) {
+			await refreshAll();
+		} catch (err: unknown) {
 			console.error("Failed to add variant stock:", err);
-			addStockError = "Failed to add stock batch. Please try again.";
+			addStockError =
+				err instanceof Error && err.message
+					? err.message
+					: "Failed to add stock batch. Please try again.";
 		} finally {
 			isAddingStock = false;
 		}
@@ -432,27 +549,19 @@
 
 		isLoadingBatches = true;
 		try {
-			const params = new URLSearchParams({
+			batchDetail = await fetchVariantStockBatches({
 				warehouseId,
 				variantId: variant.id,
 			});
-			const res = await fetch(
-				`/api/v1/inventory/stock/batches?${params.toString()}`,
-			);
-			const json = (await res.json().catch(() => null)) as {
-				message?: string;
-				data?: VariantBatchDetailResponse;
-			} | null;
-
-			if (!res.ok || !json?.data) {
-				batchError =
-					json?.message || "Failed to load variant stock batches.";
-				return;
-			}
-			batchDetail = json.data;
-		} catch (err) {
+		} catch (err: unknown) {
 			console.error("Failed to load variant stock batches:", err);
-			batchError = "Failed to load variant stock batches.";
+			batchError =
+				err instanceof ApiClientError
+					? err.message || "Failed to load variant stock batches."
+					: err instanceof Error
+						? err.message ||
+							"Failed to load variant stock batches."
+						: "Failed to load variant stock batches.";
 		} finally {
 			isLoadingBatches = false;
 		}
@@ -460,34 +569,36 @@
 
 	async function handleActivateInbound() {
 		if (!batchDetail?.inventoryId || !batchTarget) return;
+		const inventoryId = batchDetail.inventoryId;
+		const target = batchTarget;
 		isActivatingInbound = true;
 		batchError = null;
 		try {
-			const res = await fetch("/api/v1/inventory/stock/activate-inbound", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					inventoryId: batchDetail.inventoryId,
-				}),
-			});
-			const json = (await res.json().catch(() => null)) as {
-				message?: string;
-			} | null;
+			const formData = new FormData();
+			formData.set("inventoryId", inventoryId);
 
-			if (!res.ok) {
+			const result = await submitProductAction(
+				"activateInbound",
+				formData,
+			);
+
+			if (!result.ok) {
 				batchError =
-					json?.message || "Failed to activate inbound batch.";
+					result.message || "Failed to activate inbound batch.";
 				return;
 			}
 
 			showToast("Inbound stock batch activated!");
 			await Promise.all([
-				openVariantBatches(batchTarget.product, batchTarget.variant),
-				loadLiveProducts(),
+				openVariantBatches(target.product, target.variant),
+				refreshAll(),
 			]);
-		} catch (err) {
+		} catch (err: unknown) {
 			console.error("Failed to activate inbound batch:", err);
-			batchError = "Failed to activate inbound batch.";
+			batchError =
+				err instanceof Error && err.message
+					? err.message
+					: "Failed to activate inbound batch.";
 		} finally {
 			isActivatingInbound = false;
 		}
@@ -547,34 +658,22 @@
 		const targetId = productToDelete.id;
 		const deletedName = productToDelete.name;
 
-		try {
-			const res = await fetch(`/api/v1/products/${targetId}`, {
-				method: "DELETE",
-			});
-			const json = (await res.json().catch(() => ({}))) as {
-				success?: boolean;
-				message?: string;
-			};
+		const formData = new FormData();
+		formData.set("id", targetId);
 
-			if (!res.ok || json.success === false) {
-				throw new Error(json.message || "Failed to delete product");
-			}
-
-			products = products.filter((p) => p.id !== targetId);
-			selectedIds = selectedIds.filter((id) => id !== targetId);
-			expandedIds = expandedIds.filter((id) => id !== targetId);
-			showToast(
-				t("product.manage.productDeleted", { name: deletedName }),
-			);
+		const result = await submitProductAction("delete", formData);
+		if (!result.ok) {
+			showToast(result.message);
 			isDeleteModalOpen = false;
-			productToDelete = null;
-			await loadLiveProducts();
-		} catch (err: unknown) {
-			const msg =
-				err instanceof Error ? err.message : "Failed to delete product";
-			showToast(msg);
-			isDeleteModalOpen = false;
+			return;
 		}
+
+		selectedIds = selectedIds.filter((id) => id !== targetId);
+		expandedIds = expandedIds.filter((id) => id !== targetId);
+		showToast(t("product.manage.productDeleted", { name: deletedName }));
+		isDeleteModalOpen = false;
+		productToDelete = null;
+		await refreshAll();
 	}
 
 	function handleOpenBulkDelete(ids?: (string | number)[]) {
@@ -585,47 +684,34 @@
 
 	async function handleConfirmBulkDelete() {
 		const targetIds = [...selectedIds];
-		let successCount = 0;
-		let firstError = "";
+		const formData = new FormData();
+		formData.set("ids", JSON.stringify(targetIds));
 
-		for (const id of targetIds) {
-			try {
-				const res = await fetch(`/api/v1/products/${id}`, {
-					method: "DELETE",
-				});
-				if (res.ok) {
-					successCount++;
-				} else {
-					const json = (await res.json().catch(() => ({}))) as {
-						message?: string;
-					};
-					if (!firstError) {
-						firstError = json.message || "Failed to delete product";
-					}
-				}
-			} catch (err: unknown) {
-				if (!firstError) {
-					firstError =
-						err instanceof Error
-							? err.message
-							: "Failed to delete product";
-				}
-			}
-		}
+		const result = await submitProductAction("deleteMany", formData);
+		const data = result.data;
+		const deletedCountValue = data?.deletedCount;
+		const deletedCount =
+			typeof deletedCountValue === "number" ? deletedCountValue : 0;
+		const rawFirstError = data?.firstError;
+		const rawMessage = data?.message;
+		const errorMessage =
+			(typeof rawFirstError === "string" && rawFirstError) ||
+			(typeof rawMessage === "string" && rawMessage) ||
+			(!result.ok ? result.message : "");
 
 		expandedIds = expandedIds.filter((id) => !targetIds.includes(id));
 		selectedIds = [];
 		isBulkDeleteModalOpen = false;
-		await loadLiveProducts();
+		await refreshAll();
 
-		if (successCount > 0) {
+		if (deletedCount > 0) {
 			showToast(
 				t("product.manage.bulkProductsDeleted", {
-					count: successCount,
+					count: deletedCount,
 				}),
 			);
-		} else if (firstError) {
-			showToast(firstError);
+		} else if (errorMessage) {
+			showToast(errorMessage);
 		}
 	}
 </script>
@@ -760,7 +846,8 @@
 			<div class="w-full sm:w-44">
 				<Select.Root
 					type="single"
-					bind:value={selectedMerk}
+					bind:value={() => selectedMerk, (v) =>
+						applyFilters({ brandId: v || "all" })}
 					items={merkFilterItems}
 				>
 					<Select.Trigger
@@ -784,7 +871,8 @@
 			<div class="w-full sm:w-56">
 				<Select.Root
 					type="single"
-					bind:value={selectedWarehouse}
+					bind:value={() => selectedWarehouse, (v) =>
+						applyFilters({ warehouseId: v || "" })}
 					items={warehouseFilterItems}
 				>
 					<Select.Trigger
@@ -1602,9 +1690,8 @@
 	value={selectedCategoryBreadcrumb}
 	categories={master.categoryTree}
 	title={t("product.manage.filterCategory")}
-	onSelect={(selectedBreadcrumb, selectedNode) => {
-		selectedCategoryBreadcrumb = selectedBreadcrumb;
-		selectedCategory = selectedNode?.id ?? "all";
+	onSelect={(_selectedBreadcrumb, selectedNode) => {
+		applyFilters({ categoryId: selectedNode?.id ?? "all" });
 	}}
 />
 
@@ -1923,9 +2010,11 @@
 											<td
 												class="py-2 px-3 text-right text-[11px] text-muted-foreground"
 											>
-												{new Date(
-													batch.receivedAt,
-												).toLocaleString("id-ID")}
+												{batch.receivedAt
+													? new Date(
+															batch.receivedAt,
+														).toLocaleString("id-ID")
+													: "-"}
 											</td>
 										</tr>
 									{/each}
@@ -1944,7 +2033,7 @@
 					>
 						{t("common.close")}
 					</Button.Root>
-					{#if batchDetail?.inventoryId && batchDetail.batches.some((b) => b.status === "INBOUND" && b.remainingQty > 0)}
+					{#if batchDetail?.inventoryId && batchDetail.batches.some(isInboundBatch)}
 						<Button.Root
 							type="button"
 							variant="secondary"
