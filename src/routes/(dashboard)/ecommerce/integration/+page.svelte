@@ -1,7 +1,9 @@
 <script lang="ts">
-	import { onMount } from "svelte";
-	import { goto } from "$app/navigation";
+	import { onMount, untrack } from "svelte";
+	import { goto, refreshAll } from "$app/navigation";
+	import { applyAction, deserialize } from "$app/forms";
 	import { page } from "$app/state";
+	import type { PageProps } from "./$types";
 	import * as Button from "$lib/components/ui/button/index.js";
 	import * as Dialog from "$lib/components/ui/dialog/index.js";
 	import * as Select from "$lib/components/ui/select/index.js";
@@ -9,20 +11,12 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
-	import {
-		disconnectStore,
-		getIntegrationOverview,
-		getShopeeAuthUrl,
-		IntegrationServiceError,
-		resyncStore,
-		updateStoreSettings,
-	} from "$lib/data/integration";
 	import type {
 		MarketplacePlatform,
 		StoreItem,
 		SummaryItem,
 		UpdateStoreSettingsBody,
-	} from "$lib/data/integration";
+	} from "#lib/contracts/integration.ts";
 	import { t } from "$lib/i18n/index.js";
 
 	// Icons
@@ -35,6 +29,8 @@
 	import ShieldCheckIcon from "@lucide/svelte/icons/shield-check";
 	import SettingsIcon from "@lucide/svelte/icons/settings";
 	import GlobeIcon from "@lucide/svelte/icons/globe";
+
+	let { data }: PageProps = $props();
 
 	const PLATFORM_ORDER: MarketplacePlatform[] = [
 		"SHOPEE",
@@ -50,6 +46,12 @@
 		LAZADA: "Lazada",
 		BLIBLI: "Blibli",
 	};
+	const PLATFORM_VALUES: ReadonlySet<string> = new Set<string>(PLATFORM_ORDER);
+	const AUTH_STATUS_VALUES: ReadonlySet<string> = new Set<string>([
+		"CONNECTED",
+		"DISCONNECTED",
+		"EXPIRED",
+	]);
 
 	let stores = $state<StoreItem[]>([]);
 	let summary = $state<SummaryItem[]>([]);
@@ -97,6 +99,78 @@
 		return [...map.entries()].map(([value, label]) => ({ value, label }));
 	});
 
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	}
+
+	function isNullableString(value: unknown): value is string | null {
+		return value === null || typeof value === "string";
+	}
+
+	function isStoreItem(value: unknown): value is StoreItem {
+		const record = isRecord(value) ? value : null;
+		if (!record) return false;
+
+		const platform = record.platform;
+		const status = record.status;
+		const activeProductCount = record.activeProductCount;
+
+		return (
+			typeof record.id === "string" &&
+			record.id.length > 0 &&
+			typeof record.warehouseId === "string" &&
+			record.warehouseId.length > 0 &&
+			typeof record.warehouseName === "string" &&
+			isNullableString(record.userId) &&
+			isNullableString(record.adminName) &&
+			typeof platform === "string" &&
+			PLATFORM_VALUES.has(platform) &&
+			typeof record.externalShopId === "string" &&
+			record.externalShopId.length > 0 &&
+			typeof record.storeName === "string" &&
+			isNullableString(record.storeUrl) &&
+			isNullableString(record.accountLabel) &&
+			typeof status === "string" &&
+			AUTH_STATUS_VALUES.has(status) &&
+			typeof record.syncStock === "boolean" &&
+			typeof record.syncOrders === "boolean" &&
+			typeof activeProductCount === "number" &&
+			Number.isFinite(activeProductCount) &&
+			isNullableString(record.lastSyncedAt) &&
+			isNullableString(record.authExpiresAt) &&
+			isNullableString(record.lastError)
+		);
+	}
+
+	interface IntegrationActionResult {
+		ok: boolean;
+		data: Record<string, unknown> | null;
+	}
+
+	$effect(() => {
+		const overview = data.overview;
+		const serverLoadError = data.loadError;
+
+		if (overview) {
+			stores = overview.stores;
+			summary = overview.summary;
+			totalStores = overview.totalStores;
+			apiVersion = overview.apiVersion;
+			loadError = null;
+			const currentWarehouseId = untrack(() => warehouseId);
+			const firstWarehouseId = overview.stores[0]?.warehouseId;
+			if (!currentWarehouseId && firstWarehouseId) {
+				warehouseId = firstWarehouseId;
+			}
+		}
+
+		if (serverLoadError) {
+			loadError = serverLoadError;
+		}
+
+		isLoading = false;
+	});
+
 	function showToast(msg: string, isError = false) {
 		toastIsError = isError;
 		toastMessage = msg;
@@ -122,28 +196,59 @@
 		return summary.find((s) => s.platform === platform)?.activeCount ?? 0;
 	}
 
-	function getErrorMessage(err: unknown, fallback: string): string {
-		return err instanceof IntegrationServiceError ? err.message : fallback;
+	function getActionErrorMessage(
+		actionData: Record<string, unknown> | null,
+		fallback: string,
+	): string {
+		if (!actionData) return fallback;
+		const message = actionData.message;
+		if (typeof message === "string" && message.trim().length > 0) {
+			return message;
+		}
+		return fallback;
+	}
+
+	function extractStoreFromOutcome(
+		outcome: IntegrationActionResult,
+	): StoreItem | null {
+		if (!outcome.ok || !outcome.data) return null;
+		const rawStore = outcome.data.store;
+		if (!isStoreItem(rawStore)) return null;
+		return rawStore;
+	}
+
+	async function submitIntegrationAction(
+		actionName: string,
+		formData: FormData,
+	): Promise<IntegrationActionResult> {
+		const res = await fetch(`?/${actionName}`, {
+			method: "POST",
+			body: formData,
+			headers: {
+				accept: "application/json",
+				"x-sveltekit-action": "true",
+			},
+		});
+		const result = deserialize(await res.text());
+		await applyAction(result);
+		const rawData: unknown =
+			result.type === "success" || result.type === "failure"
+				? result.data
+				: null;
+		const record = isRecord(rawData) ? rawData : null;
+		return {
+			ok: result.type === "success",
+			data: record,
+		};
 	}
 
 	async function loadOverview() {
 		isLoading = true;
 		loadError = null;
 		try {
-			const data = await getIntegrationOverview();
-			stores = data.stores ?? [];
-			summary = data.summary ?? [];
-			totalStores = data.totalStores ?? stores.length;
-			apiVersion = data.apiVersion ?? "";
-			if (!warehouseId && stores[0]?.warehouseId) {
-				warehouseId = stores[0].warehouseId;
-			}
-		} catch (err) {
-			loadError = getErrorMessage(err, "Gagal memuat data integrasi.");
-			stores = [];
-			summary = [];
-			totalStores = 0;
-			apiVersion = "";
+			await refreshAll();
+		} catch {
+			loadError = "Gagal memuat data integrasi.";
 		} finally {
 			isLoading = false;
 		}
@@ -179,14 +284,26 @@
 
 		isSubmitting = true;
 		try {
-			const res = await getShopeeAuthUrl(selectedWarehouseId);
-			window.location.href = res.authUrl;
-		} catch (err) {
+			const formData = new FormData();
+			formData.set("channel", newStoreChannel);
+			formData.set("warehouseId", selectedWarehouseId);
+			const outcome = await submitIntegrationAction(
+				"connectShopee",
+				formData,
+			);
+			const authUrl = outcome.ok ? outcome.data?.authUrl : null;
+			if (typeof authUrl === "string" && authUrl.length > 0) {
+				window.location.href = authUrl;
+				return;
+			}
 			isSubmitting = false;
 			showToast(
-				getErrorMessage(err, "Gagal memulai otorisasi Shopee."),
+				getActionErrorMessage(outcome.data, "Gagal memulai otorisasi Shopee."),
 				true,
 			);
+		} catch {
+			isSubmitting = false;
+			showToast("Gagal memulai otorisasi Shopee.", true);
 		}
 	}
 
@@ -215,18 +332,29 @@
 		if (!canResync(store) || isResyncing(store.id)) return;
 		resyncingIds = [...resyncingIds, store.id];
 		try {
-			const updated = await resyncStore(store.id);
+			const formData = new FormData();
+			formData.set("id", store.id);
+			const outcome = await submitIntegrationAction("resync", formData);
+			const updated = extractStoreFromOutcome(outcome);
+			if (!updated) {
+				showToast(
+					getActionErrorMessage(
+						outcome.data,
+						`Gagal menyinkronkan ${store.storeName}.`,
+					),
+					true,
+				);
+				return;
+			}
 			const statusChanged = updated.status !== store.status;
 			replaceStore(updated);
+			recomputeSummary();
 			if (statusChanged) {
 				await loadOverview();
 			}
 			showToast(`Sinkronisasi ${store.storeName} berhasil.`);
-		} catch (err) {
-			showToast(
-				getErrorMessage(err, `Gagal menyinkronkan ${store.storeName}.`),
-				true,
-			);
+		} catch {
+			showToast(`Gagal menyinkronkan ${store.storeName}.`, true);
 		} finally {
 			resyncingIds = resyncingIds.filter((id) => id !== store.id);
 		}
@@ -255,12 +383,27 @@
 		};
 		isSavingSettings = true;
 		try {
-			const updated = await updateStoreSettings(settingsStoreId, body);
+			const formData = new FormData();
+			formData.set("id", settingsStoreId);
+			formData.set("payload", JSON.stringify(body));
+			const outcome = await submitIntegrationAction("updateSettings", formData);
+			const updated = extractStoreFromOutcome(outcome);
+			if (!updated) {
+				showToast(
+					getActionErrorMessage(
+						outcome.data,
+						"Gagal menyimpan pengaturan toko.",
+					),
+					true,
+				);
+				return;
+			}
 			replaceStore(updated);
+			recomputeSummary();
 			isSettingsModalOpen = false;
 			showToast("Pengaturan toko berhasil disimpan.");
-		} catch (err) {
-			showToast(getErrorMessage(err, "Gagal menyimpan pengaturan toko."), true);
+		} catch {
+			showToast("Gagal menyimpan pengaturan toko.", true);
 		} finally {
 			isSavingSettings = false;
 		}
@@ -276,14 +419,24 @@
 		if (!target || isDisconnecting) return;
 		isDisconnecting = true;
 		try {
-			const updated = await disconnectStore(target.id);
+			const formData = new FormData();
+			formData.set("id", target.id);
+			const outcome = await submitIntegrationAction("disconnect", formData);
+			const updated = extractStoreFromOutcome(outcome);
+			if (!updated) {
+				showToast(
+					getActionErrorMessage(outcome.data, "Gagal memutus toko."),
+					true,
+				);
+				return;
+			}
 			replaceStore(updated);
 			recomputeSummary();
 			isDisconnectModalOpen = false;
 			disconnectTarget = null;
 			showToast(`Toko ${target.storeName} berhasil diputus.`);
-		} catch (err) {
-			showToast(getErrorMessage(err, "Gagal memutus toko."), true);
+		} catch {
+			showToast("Gagal memutus toko.", true);
 		} finally {
 			isDisconnecting = false;
 		}
@@ -297,7 +450,6 @@
 
 	onMount(async () => {
 		await handleAuthCallback();
-		await loadOverview();
 	});
 </script>
 
