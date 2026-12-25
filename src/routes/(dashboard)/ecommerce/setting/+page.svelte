@@ -4,7 +4,7 @@
 	import { Input } from "$lib/components/ui/input/index.js";
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
-	import { defaultEcommerceSettings } from "$lib/data/ecommerce.js";
+	import { defaultEcommerceSettings } from "$lib/mocks/ecommerce.js";
 	import type { EcommerceSettingsConfig } from "$lib/types/index.js";
 	import { t } from "$lib/i18n/index.js";
 

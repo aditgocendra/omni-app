@@ -5,7 +5,7 @@
 	import { Checkbox } from "$lib/components/ui/checkbox/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { initialAssetProducts } from "$lib/data/performance-data.js";
+	import { initialAssetProducts } from "$lib/mocks/performance-data.js";
 	import type { AssetProductRecord } from "$lib/types/index.js";
 	import { t } from "$lib/i18n/index.js";
 	import { cn } from "$lib/utils.js";

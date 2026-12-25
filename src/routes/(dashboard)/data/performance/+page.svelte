@@ -15,7 +15,7 @@
 	import {
 		initialPerformanceOrders,
 		initialPerformanceProducts,
-	} from "$lib/data/performance-data.js";
+	} from "$lib/mocks/performance-data.js";
 	import type {
 		PerformanceOrderRecord,
 		PerformanceProductRecord,

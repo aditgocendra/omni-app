@@ -9,7 +9,7 @@
 		getNodeName,
 		type CategoryNode,
 		type FlattenedCategory,
-	} from "$lib/data/nested-categories.js";
+	} from "$lib/mocks/nested-categories.js";
 	import { t, i18n } from "$lib/i18n/index.js";
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";

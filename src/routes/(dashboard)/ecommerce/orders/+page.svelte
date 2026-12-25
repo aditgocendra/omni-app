@@ -10,7 +10,7 @@
 	import { Input } from "$lib/components/ui/input/index.js";
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { initialEcommerceOrders } from "$lib/data/ecommerce.js";
+	import { initialEcommerceOrders } from "$lib/mocks/ecommerce.js";
 	import type {
 		EcommerceOrderRecord,
 		EcommerceOrderItem,

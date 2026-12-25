@@ -58,3 +58,48 @@ export function formatDateTimeDisplay(value: string | Date): string {
 	const minutes = String(date.getMinutes()).padStart(2, "0");
 	return `${formatDateDisplay(date)} ${hours}:${minutes}`;
 }
+
+/** Date tokens supported by the POS transaction ID format. */
+export type PosIdDateToken = "NONE" | "YYMMDD" | "YYYYMMDD" | "YYMM" | "YYYYMM";
+
+export interface TransactionIdFormatConfig {
+	prefix: string;
+	datePattern: PosIdDateToken;
+	sequenceDigits: number;
+	separator: string;
+}
+
+function buildDateSegment(pattern: PosIdDateToken, date: Date): string {
+	const year = String(date.getFullYear());
+	const shortYear = year.slice(-2);
+	const month = String(date.getMonth() + 1).padStart(2, "0");
+	const day = String(date.getDate()).padStart(2, "0");
+
+	switch (pattern) {
+		case "YYYYMMDD":
+			return `${year}${month}${day}`;
+		case "YYMMDD":
+			return `${shortYear}${month}${day}`;
+		case "YYYYMM":
+			return `${year}${month}`;
+		case "YYMM":
+			return `${shortYear}${month}`;
+		case "NONE":
+		default:
+			return "";
+	}
+}
+
+export function formatTransactionId(
+	config: TransactionIdFormatConfig,
+	sequence: number = 1,
+	date: Date = new Date(2026, 9, 30),
+): string {
+	const prefix = config.prefix.trim().toUpperCase();
+	const dateStr = buildDateSegment(config.datePattern, date);
+	const digits = Math.max(1, Number(config.sequenceDigits) || 1);
+	const seqStr = String(sequence).padStart(digits, "0");
+	const separator = config.separator ?? "";
+
+	return [prefix, dateStr, seqStr].filter((part) => part.length > 0).join(separator);
+}

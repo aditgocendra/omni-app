@@ -6,7 +6,7 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import { t } from "$lib/i18n/index.js";
-	import { formatTransactionId } from "$lib/data/pos.js";
+	import { formatTransactionId } from "$lib/utils/format.js";
 	import { getMasterState } from "$lib/state/master.svelte.js";
 	import { applyAction, deserialize } from "$app/forms";
 	import {

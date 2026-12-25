@@ -8,7 +8,7 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
 	import DataTable, { type DataTableColumn } from "$lib/components/common/DataTable.svelte";
-	import { initialEcommerceCopyProducts } from "$lib/data/ecommerce.js";
+	import { initialEcommerceCopyProducts } from "$lib/mocks/ecommerce.js";
 	import type { EcommerceCopyItem } from "$lib/types/index.js";
 	import { t } from "$lib/i18n/index.js";
 

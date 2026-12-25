@@ -3,7 +3,7 @@
 	import * as Card from "$lib/components/ui/card/index.js";
 	import { Checkbox } from "$lib/components/ui/checkbox/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { initialEcommerceOrders } from "$lib/data/ecommerce.js";
+	import { initialEcommerceOrders } from "$lib/mocks/ecommerce.js";
 	import type { EcommerceOrderRecord } from "$lib/types/index.js";
 	import { t } from "$lib/i18n/index.js";
 
