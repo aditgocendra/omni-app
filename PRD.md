@@ -4,10 +4,10 @@
 
 **Target Audience:** AI Agent / Full-Stack Engineer\
 **Project Name:** `omni-app`\
-**Version:** 1.1.0\
-**Status:** Ready for Implementation\
+**Version:** 1.2.0\
+**Status:** BFF Migration Complete (Cleanup & Validation Extraction Pending)\
 **Created Date:** 2026-10-18\
-**Updated Date:** 2026-12-23
+**Updated Date:** 2026-12-25
 
 ---
 
@@ -120,23 +120,28 @@ Untuk mematuhi prinsip **DRY (Don't Repeat Yourself)** dan **Clean Architecture*
        - `nav-user.svelte`: Profil pengguna di bagian bawah sidebar dengan dropdown menu.
 
    - `Header.svelte`: Navigasi atas yang menyatukan `SidebarTrigger`, `Breadcrumb`, Global Search bar, Theme Toggle (Light/Dark), dan Language Switcher (EN/ID).
+
    - `MetricCard.svelte`: Komponen kartu statistik seragam (Title, Value, Change %, Icon, Trend Chart Sparkline).
+
    - `DataTable.svelte`: Wrapper tabel dengan pagination, sorting, search filter, dan empty state terpadu.
+
    - `EmptyState.svelte`: Tampilan konsisten saat tidak ada data.
 
 3. **Clean Code, Strict TypeScript & Svelte 5 Conventions:**
    - **Aturan Ketat TypeScript (Zero `any` & Dilarang Mematikan Linter):**
      - **Dilarang keras menggunakan tipe data `any`** di seluruh berkas proyek (`.ts`, `.svelte`).
      - Gunakan `Component` (dari `svelte`) untuk props Icon atau Komponen dinamis: `icon?: Component` atau `icon?: Component<{ class?: string }>`.
-     - Gunakan `unknown` atau generic types yang aman bila menangani data dinamis/bercabang (seperti dictionary i18n atau generic record), disertai type narrowing dan casting aman (`(current as Record<string, unknown>)[key]`).
+     - Gunakan `unknown` atau generic types yang aman bila menangani data dinamis/bercabang (seperti dictionary i18n atau generic record), disertai type narrowing yang disimpan ke variabel (`const record = isRecord(value) ? value : null;`).
      - Pada snippet props (seperti child snippet Bits UI / shadcn-svelte), gunakan inferensi alami Svelte 5 `{#snippet child({ props })}` tanpa memaksakan anotasi `Record<string, any>`.
      - **Dilarang keras mematikan linter atau compiler warning menggunakan komentar `eslint-disable`** (seperti `// eslint-disable-next-line @typescript-eslint/no-explicit-any`). Semua isu tipe data harus diselesaikan secara arsitektural dan tepat guna.
    - **Gunakan Svelte 5 Runes:**
      - Gantilah `let x` reaktif dengan `$state(initialValue)`.
      - Gantilah `$:` dengan `$derived(expression)`.
      - Gunakan `$props()` untuk deklarasi props komponen dengan type TypeScript yang ketat.
-   - Ekstraksi helper logika ke `src/lib/utils/` (formatting angka, mata uang, tanggal, channel mapper).
+   - **Sentralisasi Validasi Server:** seluruh validasi/parsing `FormData` dan payload JSON pada `+page.server.ts` wajib diekstrak ke `src/lib/server/validation/*-form.ts` dengan helper bersama di `src/lib/server/validation/helpers.ts` (jangan menumpuk fungsi `isRecord`/`parseJson`/`toTrimmedString` secara inline di `+page.server.ts`).
+   - Ekstraksi helper murni ke `src/lib/utils/` (formatting angka, mata uang, tanggal, channel mapper, `formatTransactionId`).
    - Gunakan subpath import SvelteKit 3 `#lib/*` dengan ekstensi file eksplisit (deklarasikan `"imports": { "#lib/*": "./src/lib/*" }` di `package.json`).
+   - Import tipe `ActionResult` dan `SubmitFunction` dari **`$app/forms`** (SvelteKit 3), bukan `@sveltejs/kit`.
    - Dilarang memanggil `fetch('/api/v1/...')` langsung dari file `.svelte` atau `+page.svelte` — ikuti pola BFF pada Bagian 8.
    - Hindari inline style dan magic strings; gunakan typed constants.
 
@@ -164,8 +169,8 @@ Pondasi layout dashboard dibangun di atas blok **`sidebar-07`** dari `shadcn-sve
     - _Settings_ (General: `/settings/general`, Account: `/settings/account`, Notification: `/settings/notifications`)
   - Fitur collapsible sub-menu dan status link aktif berbasis URL SvelteKit.
 - **Sidebar Footer (`nav-user`):**
-  - Info pengguna (Avatar, Nama, Email/Role).
-  - Popover / Dropdown Menu: Profil, Pengaturan Akun, dan Logout.
+  - Info pengguna bersumber dari `page.data.user` (fallback prop `user`) melalui helper `getSessionUserDisplayName()` di `#lib/contracts/auth.ts`.
+  - Popover / Dropdown Menu: Profil, Pengaturan Akun, dan Logout (`POST /api/auth/logout`, bersihkan key legacy `localStorage`, lalu `invalidateAll()` + `goto('/sign-in')`).
 - **Top Header Bar:**
   - `SidebarTrigger` (tombol expand/collapse sidebar desktop & mobile).
   - Separator & Dynamic breadcrumbs berdasarkan rute aktif (`/inventory/*`, `/settings/*`, dll).
@@ -236,6 +241,7 @@ Modul Warehouse mengelola infrastruktur pergudangan, pergerakan barang antar fas
   - Search input, filter dropdown Gudang, filter dropdown Status (_All Status / Completed / Draft_), dan tombol Reset.
 - **Spesifikasi Tabel Data:**
   - `Code`, `Date` (sortable), `Warehouse`, `Products` (wajib menggunakan Badge, contoh: _120 Variant_), `Recorder`, `Status`, dan `Actions` (**Detail**, **Edit**, **Delete**).
+- **Dedicated Pages:** `/inventory/stock-opname/create`, `/inventory/stock-opname/[id]`, dan `/inventory/stock-opname/[id]/edit`.
 
 ### 6.5 Module 4: User Management System (`/user/manage`)
 
@@ -244,8 +250,8 @@ Modul User Management bertugas mengelola hak akses akun pengguna, penetapan pera
 #### 6.5.1 Sub-Module: Manage User (`/user/manage`)
 
 - **Header & Action Bar:** Judul, sub-judul, dan tombol `+ Create User / Tambah Pengguna`.
-- **Search & Filter Controls:** Full width responsif; pencarian berdasarkan `name`, filter dropdown `role`, dan tombol Reset.
-- **Spesifikasi Tabel Data:** `name` (sortable), `email`, `role` (badge), `status` (Switch Button interaktif), `CreatedAt` (sortable), `Actions` (**Detail**, **Edit**, **Reset Password**, **Delete**).
+- **Search & Filter Controls:** Full width responsif; pencarian berdasarkan `name` (debounce 300 ms lewat `GET /api/users`), filter dropdown `role`, dan tombol Reset.
+- **Spesifikasi Tabel Data:** `name` (sortable), `email`, `role` (badge), `status` (Switch Button interaktif), `CreatedAt` (sortable), `Actions` (**Detail**, **Edit**, **Reset Password**, **Delete**, plus **Bulk Delete**).
 - **Pagination:** Minimum `perPage = 10` (`10, 20, 50, 100`).
 
 #### 6.5.2 Sub-Module: Role (`/user/role`)
@@ -272,9 +278,9 @@ Modul User Management bertugas mengelola hak akses akun pengguna, penetapan pera
 - **Collapsible Rows:** Nested sub-table varian produk (Nama Varian, SKU Varian, Harga, Stok, Status).
 - **Sorting & Pagination:** Sorting **Name** dan **CreatedAt**; minimum `perPage = 10` (`10, 20, 50, 100`).
 
-#### 6.6.2 Dedicated Page: Create Product (`/product/manage/create`)
+#### 6.6.2 Dedicated Pages: Create & Edit Product (`/product/manage/create`, `/product/manage/edit`)
 
-- Breadcrumb dinamis, Informasi Umum, Alokasi Gudang & Inventaris, Builder Varian Produk, Gambar Produk, dan Ringkasan Katalog.
+- Breadcrumb dinamis, Informasi Umum, Alokasi Gudang & Inventaris, Builder Varian Produk, Gambar Produk (`POST /api/upload/image`), dan Ringkasan Katalog.
 
 #### 6.6.3 Sub-Module: Categories (`/product/categories`)
 
@@ -289,16 +295,16 @@ Modul User Management bertugas mengelola hak akses akun pengguna, penetapan pera
 #### 6.7.1 Sub-Module: Transaction (`/pos/transaction`)
 
 - Tombol utama `Cashier / Kasir` mengarah ke dedicated page `/cashier`.
-- Search input (`Transaction ID`), filter dropdown Gudang, dan tombol Reset.
+- Search input (`Transaction ID`), filter dropdown Gudang, dan tombol Reset (`GET /api/pos-transactions`, detail struk `GET /api/pos-transactions/[id]`).
 - Kolom: `checkbox`, `Transaction ID`, `Date` (sortable), `Qty`, `Total Payment`, `Actions` (**Detail**, **Edit**, **Delete**). Minimum `perPage = 10`.
 
 #### 6.7.2 Sub-Module: Setting (`/pos/setting`)
 
-- Format Transaction ID (Live preview, Prefix, Token tanggal, Panjang digit, Separator, Jadwal reset) serta preferensi register & kasir. Disimpan melalui **Form Actions**.
+- Format Transaction ID (Live preview via `formatTransactionId` di `#lib/utils/format.ts`, Prefix, Token tanggal, Panjang digit, Separator, Jadwal reset) serta preferensi register & kasir. Disimpan melalui **Form Actions**.
 
 #### 6.7.3 Dedicated Standalone Page: Cashier (`/cashier`)
 
-- Layar kasir mandiri di luar dashboard layout. Navigasi kembali ke `/pos/transaction`, area katalog produk di kiri, area keranjang & pembayaran di kanan (kirim JSON checkout lewat `routes/api/pos/cashier/+server.ts`), dan modal struk pembayaran sukses.
+- Layar kasir mandiri di luar dashboard layout. Navigasi kembali ke `/pos/transaction`, area katalog produk di kiri (`GET /api/pos-transactions/catalog`), area keranjang & pembayaran di kanan (Form Action checkout di `cashier/+page.server.ts`), dan modal struk pembayaran sukses.
 
 ### 6.8 Modul E-Commerce
 
@@ -306,15 +312,15 @@ Modul User Management bertugas mengelola hak akses akun pengguna, penetapan pera
 
 - Tombol _Pengiriman Massal_ menuju `/ecommerce/orders/mass-shipping`.
 - Search dropdown type (`Order Number` / `Product Name`), input, tombol **Cari** (eksekusi eksplisit), filter Shopee Account, filter Status, Date Range Picker (default hari ini), dan tombol Reset.
-- Card-based Row Layout dengan header marketplace, copy order number, detail shipping, revenue, dan aksi (_Atur Pickup_, _Atur Pengiriman_, _Detail_, _Cetak Label_). Minimum `perPage = 10`.
+- Card-based Row Layout dengan header marketplace, copy order number, detail shipping, revenue, dan aksi (_Atur Pickup_, _Atur Pengiriman_, _Detail_, _Cetak Label_). Minimum `perPage = 10`. _(Sementara masih menggunakan fixture di `src/lib/mocks/ecommerce.ts`.)_
 
 #### 6.8.2 Sub-Module: Dedicated Mass Shipping (`/ecommerce/orders/mass-shipping`)
 
-- Seleksi massal pesanan _Perlu Diproses_, pemilihan metode serah terima batch, dan cetak label resi massal (PDF).
+- Seleksi massal pesanan _Perlu Diproses_, pemilihan metode serah terima batch, dan cetak label resi massal (PDF). _(Sementara masih menggunakan fixture di `src/lib/mocks/ecommerce.ts`.)_
 
 #### 6.8.3 Sub-Module: Copy Product (`/ecommerce/copy`)
 
-- Tabs: **Tab Product**, **Tab Draft**, dan **Tab Copied**.
+- Tabs: **Tab Product**, **Tab Draft**, dan **Tab Copied**. _(Sementara masih menggunakan fixture di `src/lib/mocks/ecommerce.ts`.)_
 
 #### 6.8.4 Sub-Module: Integration (`/ecommerce/integration`)
 
@@ -333,36 +339,37 @@ Modul User Management bertugas mengelola hak akses akun pengguna, penetapan pera
 
 #### 6.9.1 Sub-Module: Performance (`/data/performance`)
 
-- **Tab Orders:** 4 KPI cards dinamis, filter bar komprehensif (eksekusi via tombol Cari), tabel transaksi (`Order Date`, `Status`, `Revenue`, `Profit` sortable), minimum `perPage = 10`.
+- **Tab Orders:** 4 KPI cards dinamis, filter bar komprehensif (eksekusi via tombol Cari), tabel transaksi (`Order Date`, `Status`, `Revenue`, `Profit` sortable), minimum `perPage = 10`. _(Sementara menggunakan fixture `src/lib/mocks/performance-data.ts`.)_
 - **Tab Product:** Header dengan tombol **Export Data**, filter pencarian & date range, tabel performa produk (`Sold` sortable), dan dialog rincian kanal e-commerce.
 
 #### 6.9.2 Sub-Module: Cost (`/data/cost`)
 
-- 4 kartu ringkasan KPI dan 3 kategori pengaturan biaya (_Operasional Layanan Per Pesanan_, _Operasional Gaji_, _Operasional Tidak Terduga_), modal tambah/edit, dan switch status.
+- 4 kartu ringkasan KPI dan 3 kategori pengaturan biaya (_Operasional Layanan Per Pesanan_, _Operasional Gaji_, _Operasional Tidak Terduga_), modal tambah/edit, dan switch status. _(Sementara menggunakan fixture `src/lib/mocks/performance-data.ts`.)_
 
 #### 6.9.3 Sub-Module: Asset (`/data/asset`)
 
-- Header dengan tombol **Export Laporan Aset**, 3 kartu valuasi (_Total Asset_, _Total Product_, _Total Warehouse_), filter gudang, tabel valuasi aset (`Qty`, `Amount` sortable) dengan baris collapsible per SKU. Minimum `perPage = 10`.
+- Header dengan tombol **Export Laporan Aset**, 3 kartu valuasi (_Total Asset_, _Total Product_, _Total Warehouse_), filter gudang, tabel valuasi aset (`Qty`, `Amount` sortable) dengan baris collapsible per SKU. Minimum `perPage = 10`. _(Sementara menggunakan fixture `src/lib/mocks/performance-data.ts`.)_
 
 ### 6.10 Dedicated Standalone Pages: Startup & Authentication
 
 #### 6.10.1 System Startup & Super Admin Setup (`/startup`)
 
 - Halaman mandiri di luar layout `(dashboard)` untuk inisialisasi awal entitas bisnis dan akun master Super Admin.
-- **Keamanan Penyimpanan:** Seluruh proses pembuatan akun Super Admin dan status inisialisasi sistem **wajib disimpan di PostgreSQL `b-app` melalui Form Action (`+page.server.ts`)** dan diverifikasi di `hooks.server.ts` — **dilarang** menyimpan flag inisialisasi atau kredensial di `localStorage`.
+- **Keamanan Penyimpanan:** Seluruh proses pembuatan akun Super Admin dan status inisialisasi sistem **wajib disimpan di PostgreSQL `b-app` melalui Form Action (`startup/+page.server.ts` → `registerSuperAdmin` + auto-login)** dan diverifikasi di `hooks.server.ts` — **dilarang** menyimpan flag inisialisasi atau kredensial di `localStorage`.
 
 #### 6.10.2 User Sign-In (`/sign-in`)
 
-- Halaman mandiri di luar layout `(dashboard)` dengan input Email, Password, _Remember Me_, modal _Forgot Password?_, dan tombol _Sign In_ via **Form Action**.
+- Halaman mandiri di luar layout `(dashboard)` dengan input Email, Password, _Remember Me_, modal _Forgot Password?_, dan tombol _Sign In_ via **Form Action** (`sign-in/+page.server.ts` → `loginAndSetCookies`).
 - **Aturan Keamanan Produksi:**
-  - Checkbox _Remember Me_ (30 hari) diatur di sisi server melalui `maxAge` pada cookie refresh **`HttpOnly`**.
+  - `access_token` (15 menit) diambil dari JSON body `data.accessToken`, sedangkan `refresh_token` (7 hari / 30 hari dengan _Remember Me_) diekstrak dari header raw `Set-Cookie` backend dan disimpan sebagai cookie **`HttpOnly`**, `SameSite=Lax`, `Secure` (di produksi).
+  - Logout dijalankan lewat `POST /api/auth/logout` yang memanggil backend secara best-effort lalu menghapus kedua cookie.
   - Bar **Quick Demo Logins** (`admin@cronsyst.com`, `budi.santoso@cronsyst.com`, `rina.cashier@cronsyst.com`) hanya boleh aktif pada mode _development_/mock dan **wajib dinonaktifkan/dihapus pada build produksi**.
 
 ---
 
 ## 7. Arsitektur & Struktur Folder (`omni-app`)
 
-`omni-app` berperan sebagai **Backend-for-Frontend (BFF)** untuk `b-app` (Hono/Bun + Prisma + PostgreSQL) dengan arsitektur **layer-based murni**, **tanpa `src/lib/server/env.ts`**, dan **tanpa `src/lib/constants/`**.
+`omni-app` berperan sebagai **Backend-for-Frontend (BFF)** untuk `b-app` (Hono/Bun + Prisma + PostgreSQL) dengan arsitektur **layer-based murni**, **tanpa `src/lib/server/env.ts`**, **tanpa `src/lib/constants/`**, **tanpa `src/lib/stores/`**, dan **tanpa catch-all proxy `src/routes/api/[...path]/+server.ts`**.
 
 ```text
 omni-app/
@@ -374,62 +381,85 @@ omni-app/
 ├── vite.config.ts                     # Semua config SvelteKit 3 + Tailwind v4 (tanpa svelte.config.js & tailwind.config.ts)
 └── src/
     ├── app.html                       # Tambahkan nonce="%sveltekit.nonce%" bila ada inline script/link manual
-    ├── app.d.ts                       # App.Locals (user, session) & App.Error (wajib punya status)
+    ├── app.d.ts                       # App.Locals (user, accessToken, isSetupRequired) & App.Error (status, message)
     ├── app.css                        # Tailwind v4 (@import "tailwindcss"; + @theme + tokens #F8FAFD / #0F172A)
-    ├── hooks.server.ts                # Auth guard, cek status /startup dari b-app, refresh sesi awal (@sveltejs/kit/hooks)
+    ├── hooks.server.ts                # Auth guard, cek status /startup, rotasi refresh_token via raw Set-Cookie
     ├── lib/
     │   ├── server/                    # STRICT server-only — tidak pernah masuk bundle client
-    │   │   ├── cookies.ts             # Helper set/apply/clear HttpOnly cookie (env via $env/dynamic/private)
-    │   │   ├── hono-client.ts         # Factory per-request bAppRequest<T>(event, path, init) + refresh 1x
+    │   │   ├── cookies.ts             # Helper set/apply/clear HttpOnly cookie
+    │   │   ├── hono-client.ts         # Factory per-request bAppRequest<T>(event, path, init) + BAppError
+    │   │   ├── validation/            # Sentralisasi seluruh parser & validator FormData/JSON (tanpa duplikasi di +page.server.ts)
+    │   │   │   ├── helpers.ts         # isRecord, parseJson, toTrimmedString, toFiniteNumber, isUuid, toPositiveInteger, parseBoolean, readNonEmptyFormString
+    │   │   │   ├── auth-form.ts       # Validator sign-in & startup
+    │   │   │   ├── product-form.ts    # Validator product/manage (+ re-export helper primitif)
+    │   │   │   ├── category-form.ts   # Validator product/categories
+    │   │   │   ├── brand-form.ts      # Validator product/merk
+    │   │   │   ├── warehouse-form.ts  # Validator inventory/warehouse
+    │   │   │   ├── stock-transfer-form.ts # Validator inventory/stock-transfer
+    │   │   │   ├── stock-opname-form.ts   # Validator inventory/stock-opname (list, create, edit)
+    │   │   │   ├── integration-form.ts    # Validator ecommerce/integration
+    │   │   │   ├── pos-setting-form.ts    # Validator pos/setting
+    │   │   │   ├── cashier-form.ts        # Validator cashier checkout
+    │   │   │   ├── user-manage-form.ts    # Validator user/manage
+    │   │   │   ├── user-role-form.ts      # Validator user/role
+    │   │   │   └── user-access-form.ts    # Validator user/access
     │   │   └── services/              # Layer bisnis BFF (dipanggil load, actions, dan +server.ts)
-    │   │       ├── auth.service.ts        # /startup, /sign-in, logout, refresh, reset password
-    │   │       ├── user.service.ts        # /user/manage, /user/role, /user/access
+    │   │       ├── auth.service.ts        # /startup, /sign-in, logout (event.fetch + raw Set-Cookie)
+    │   │       ├── master.service.ts      # Categories, warehouses, brands untuk +layout.server.ts
+    │   │       ├── user.service.ts        # /user/manage
+    │   │       ├── rbac.service.ts        # /user/role, /user/access, opsi role di /user/manage
     │   │       ├── catalog.service.ts     # /product/manage, /product/categories, /product/merk
     │   │       ├── inventory.service.ts   # /inventory/warehouse, /inventory/stock-transfer
     │   │       ├── stock-opname.service.ts# /inventory/stock-opname
     │   │       ├── pos.service.ts         # /pos/transaction, /pos/setting, /cashier
-    │   │       ├── integration.service.ts # /ecommerce/integration, /ecommerce/setting (Shopee OAuth, sync, ping)
-    │   │       ├── ecommerce.service.ts   # /ecommerce/orders, mass-shipping, /ecommerce/copy
-    │   │       └── data.service.ts        # /data/performance, /data/cost, /data/asset, export
+    │   │       └── integration.service.ts # /ecommerce/integration
     │   ├── contracts/                 # Tipe DTO request/response bersama ke b-app
-    │   │   ├── api.ts                 # ApiEnvelope<T>, Paginated<T>
-    │   │   ├── auth.ts
+    │   │   ├── api.ts                 # ApiSuccess<T>, SessionUser, dll.
+    │   │   ├── auth.ts                # StartupStatusData, LoginInput, RegisterSuperAdminInput, extractUnknownErrorMessage, getSessionUserDisplayName
     │   │   ├── catalog.ts
     │   │   ├── inventory.ts
     │   │   ├── pos.ts
-    │   │   ├── ecommerce.ts           # Orders, copy, integration, webhook setting
-    │   │   ├── data.ts                # Performance, cost, asset
-    │   │   └── user-role.ts
+    │   │   ├── rbac.ts                # Role*, Permission*, AccessMatrixData
+    │   │   └── user.ts                # User*, GetUsersParams, BulkDeleteUsers*
     │   ├── api/                       # Wrapper fetch tipis browser -> HANYA ke routes/api/**/+server.ts
     │   │   ├── http.ts                # Satu helper requestJson<T>() + ApiClientError
-    │   │   └── pos.ts                 # Checkout / interaksi keranjang /cashier
+    │   │   ├── inventory.ts           # Candidate opname, stock batches, transfer products
+    │   │   ├── pos.ts                 # Transaksi POS, katalog kasir, detail struk
+    │   │   └── user.ts                # fetchUsers() untuk debounce search/filter/sort/pagination
     │   ├── state/                     # Class Svelte 5 Runes + setContext/getContext (aman SSR)
-    │   │   ├── auth.svelte.ts         # Pindahan dari stores/auth.svelte.ts
-    │   │   └── master-cache.svelte.ts # Cache categories, merk, warehouses dari layout
-    │   ├── mocks/                     # STRICT fixture dummy sementara — hapus saat endpoint backend siap
-    │   │   ├── ecommerce.ts
-    │   │   ├── nested-categories.ts   # Sementara bila masih dipakai; hapus bila DB siap
-    │   │   ├── performance-data.ts
-    │   │   ├── pos.ts                 # Sisa dummy saja (tanpa helper formatTransactionId)
-    │   │   └── role-access-data.ts
-    │   ├── components/                # app-sidebar, nav-main, nav-user, ui/, layout/, common/
+    │   │   ├── master-cache.svelte.ts # Cache categories, merk, warehouses dari layout
+    │   │   └── stock-opname-form.svelte.ts
+    │   ├── mocks/                     # STRICT fixture dummy sementara — tanpa helper/business logic
+    │   │   ├── ecommerce.ts           # Dipakai ecommerce/orders, mass-shipping, copy, setting
+    │   │   ├── nested-categories.ts   # Dipakai CategorySelectDialog.svelte
+    │   │   └── performance-data.ts    # Dipakai data/performance, data/cost, data/asset
+    │   ├── types/                     # Sisa tipe lokal UI (inventory.ts, index.ts — api.ts sudah dihapus)
+    │   ├── components/                # app-sidebar, nav-main, nav-user, ui/, layout/, common/, inventory/
     │   ├── hooks/                     # Helper UI browser (mis. is-mobile), BUKAN server hooks
     │   ├── i18n/                      # index.ts, locales/en.json, locales/id.json
     │   ├── assets/
-    │   └── utils/                     # Satu entry konsisten (sesuai aliases.utils di components.json)
+    │   └── utils/                     # Helper murni bersama
     │       ├── index.ts
-    │       └── format.ts              # formatRupiah, toNumber, round2, formatTransactionId
+    │       └── format.ts              # formatRupiah, toNumber, round2, formatTransactionId, PosIdDateToken, TransactionIdFormatConfig
     └── routes/
-        ├── +layout.server.ts          # Load user aktif, locale cookie, & master data awal
-        ├── +layout.svelte             # Root layout (app.css, mode-watcher, hydrate state via setContext)
-        ├── api/                       # MINIMAL — hanya payload JSON kompleks & file download/stream
-        │   ├── pos/cashier/+server.ts # Checkout keranjang & kalkulasi kasir
-        │   ├── ecommerce/labels/+server.ts # Streaming PDF label resi thermal A6 / mass shipping (opsional)
-        │   └── data/export/+server.ts # Streaming export CSV/XLSX/PDF (performance & asset)
-        ├── startup/                   # Standalone (+page.server.ts load & action init Super Admin -> b-app)
-        ├── sign-in/                   # Standalone (+page.server.ts load & actions signIn, forgotPassword)
-        ├── cashier/                   # Standalone POS register (+page.server.ts load + api/pos/cashier)
-        └── (dashboard)/               # Semua route terproteksi (guard locals.user di +layout.server.ts)
+        ├── +layout.server.ts          # Load user aktif, isSetupRequired, & master data via master.service.ts
+        ├── +layout.svelte             # Root layout (app.css, mode-watcher, auth guard redirect berbasis data.user)
+        ├── api/                       # BFF endpoints khusus JSON dinamis, upload, & logout (tanpa [...path] proxy)
+        │   ├── auth/logout/+server.ts
+        │   ├── inventory/
+        │   │   ├── opnames/candidates/+server.ts
+        │   │   ├── stock/batches/+server.ts
+        │   │   └── transfers/products/+server.ts
+        │   ├── pos-transactions/
+        │   │   ├── +server.ts
+        │   │   ├── catalog/+server.ts
+        │   │   └── [id]/+server.ts
+        │   ├── upload/image/+server.ts
+        │   └── users/+server.ts
+        ├── startup/                   # Standalone (+page.server.ts action register -> b-app + auto-login)
+        ├── sign-in/                   # Standalone (+page.server.ts action login -> HttpOnly cookies)
+        ├── cashier/                   # Standalone POS register (+page.server.ts load + checkout action)
+        └── (dashboard)/               # Semua route terproteksi
             ├── +layout.server.ts
             ├── +layout.svelte
             ├── +page.server.ts        # Overview dashboard
@@ -437,16 +467,17 @@ omni-app/
             ├── ecommerce/             # orders (+ mass-shipping), copy, integration, setting
             ├── data/                  # performance, cost, asset
             ├── pos/                   # transaction, setting
-            ├── product/               # manage (+ create), categories, merk
+            ├── product/               # manage (+ create, edit), categories, merk
             ├── user/                  # manage, role, access
-            └── inventory/             # warehouse, stock-transfer, stock-opname
+            └── inventory/             # warehouse, stock-transfer, stock-opname (+ create, [id], [id]/edit)
 ```
 
-### Status Folder Legacy (Deprecated — Wajib Dimigrasi)
+### Status Folder Legacy (Deprecated)
 
-- `src/lib/data/` — **dilarang menambah file baru**. API client aktif dipindah ke `src/lib/server/services/`, helper murni ke `src/lib/utils/format.ts`, dan dummy ke `src/lib/mocks/`.
-- `src/lib/services/` — gabungkan duplikat `stock-opname.ts` ke `src/lib/server/services/stock-opname.service.ts` lalu hapus folder ini saat kosong.
-- `src/lib/stores/` — pindahkan `auth.svelte.ts` ke `src/lib/state/auth.svelte.ts` sebagai class + context.
+- `src/lib/data/` — **sedang dipensiunkan (Tahap 9A)**. `ecommerce.ts`, `nested-categories.ts`, dan `performance-data.ts` pindah ke `src/lib/mocks/`; `formatTransactionId` dari `pos.ts` pindah ke `src/lib/utils/format.ts`; `role-access-data.ts` dihapus karena 0 import; folder `src/lib/data/` dihapus seluruhnya.
+- `src/lib/stores/auth.svelte.ts` — **sudah dihapus**. Sesi pengguna sepenuhnya bersumber dari server (`hooks.server.ts` → `locals.user` → `data.user` / `page.data.user`).
+- `src/lib/types/api.ts` — **sudah dihapus**. Re-export di `src/lib/types/index.ts` telah dibersihkan.
+- `src/routes/api/[...path]/+server.ts` — **sudah dihapus**. Tidak ada lagi catch-all proxy ke `b-app`.
 - File konfigurasi lama `svelte.config.js` dan `tailwind.config.ts` (bila masih ada) dipensiunkan menuju `vite.config.ts` dan `src/app.css`.
 
 ---
@@ -553,22 +584,23 @@ omni-app/
 
 ### 8.2 Pola Integrasi BFF (`Browser -> SvelteKit Server -> Hono b-app`)
 
-| Kebutuhan UI                                 | Mekanisme SvelteKit 3 (Non-Experimental)                                 | Contoh pada Modul `omni-app`                                                                                                                                                                                                                                                 |
-| :------------------------------------------- | :----------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Render awal SSR & filter/sort/pagination URL | `+layout.server.ts` / `+page.server.ts` (`load`)                         | Semua tabel & tab (`/product/*`, `/inventory/*`, `/user/*`, `/pos/transaction`, `/ecommerce/orders`, `/data/*`)                                                                                                                                                              |
-| Form CRUD & tombol aksi                      | `+page.server.ts` (`export const actions`) + `use:enhance`               | `/startup`, `/sign-in`, Create/Edit/Delete, Toggle Switch, `Accept/Reject` transfer, `Save Permissions`, `Reset Password`, `/pos/setting`, `/ecommerce/copy`, `/ecommerce/integration` (`authorize`/`sync`/`disconnect`), `/ecommerce/setting` (`save`/`ping`), `/data/cost` |
-| Payload JSON kompleks / file stream          | `routes/api/**/+server.ts` (`Response.json` / `Response`) + `#lib/api/*` | Checkout `/cashier` (`api/pos/cashier`), export CSV/XLSX/PDF (`/data/performance`, `/data/asset`), dan streaming cetak resi thermal A6 / batch PDF                                                                                                                           |
+| Kebutuhan UI                                    | Mekanisme SvelteKit 3 (Non-Experimental)                                                        | Contoh pada Modul `omni-app`                                                                                                                                                                                               |
+| :---------------------------------------------- | :---------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Render awal SSR & filter/sort/pagination URL    | `+layout.server.ts` / `+page.server.ts` (`load`)                                                | Semua tabel & tab (`/product/*`, `/inventory/*`, `/user/*`, `/pos/transaction`, `/ecommerce/integration`, master data layout)                                                                                              |
+| Form CRUD & tombol aksi                         | `+page.server.ts` (`export const actions`) + validator di `src/lib/server/validation/*-form.ts` | `/startup`, `/sign-in`, Create/Edit/Delete, Toggle Switch, `Accept/Reject` transfer, `Save Permissions`, `Reset Password`, `/pos/setting`, `/cashier` checkout, `/ecommerce/integration` (`authorize`/`sync`/`disconnect`) |
+| Payload JSON dinamis / upload / logout / stream | `routes/api/**/+server.ts` (`Response.json` / `Response`) + `#lib/api/*`                        | `api/auth/logout`, `api/users`, `api/pos-transactions/*`, `api/inventory/opnames/candidates`, `api/inventory/stock/batches`, `api/inventory/transfers/products`, `api/upload/image`, serta rencana export CSV/XLSX/PDF     |
 
 **Aturan Inti BFF:**
 
 1. **Zero `fetch('/api/v1/...')` di browser:** browser **tidak pernah** memanggil endpoint `b-app` secara langsung.
 2. **Satu pintu service:** setiap `load`, `actions`, dan `+server.ts` memanggil `#lib/server/services/<domain>.service.ts`.
 3. **Factory per-request (bukan singleton):** service memanggil `bAppRequest<T>(event, path, init)` di `src/lib/server/hono-client.ts` (dilarang menyimpan token di variabel global server agar tidak bocor antar-user).
-4. **Environment runtime tanpa `env.ts`:** `hono-client.ts` dan `cookies.ts` membaca `B_APP_URL` serta `COOKIE_SECURE` langsung dari `$env/dynamic/private` di dalam fungsi.
-5. **Refresh token otomatis:** jika `b-app` membalas `401` (di luar `/api/v1/auth/*`), `bAppRequest` memanggil endpoint refresh token `b-app` satu kali, menulis cookie baru ke browser lewat `event.cookies.set()` (`HttpOnly`, `path: '/'`), lalu mengulang request asli 1x. Pencegahan _race condition_ dilakukan via cek sesi awal di `hooks.server.ts` (dan/atau deduplication per refresh token).
-6. **Penanganan error:**
-   - Pada Form Actions: kembalikan `fail(status, { action, error, details })`.
-   - Pada `+server.ts`: kembalikan `Response.json({ success: false, message, code }, { status })` (jangan pakai `json()` yang deprecated).
+4. **Pengecualian raw `Set-Cookie`:** `hooks.server.ts` dan `auth.service.ts` (`/auth/login`, `/auth/logout`, `/auth/refresh`) memakai `event.fetch` langsung ke `b-app` karena membutuhkan akses ke header raw `Set-Cookie` untuk ekstraksi/rotasi `refresh_token`.
+5. **Environment runtime tanpa `env.ts`:** `hono-client.ts` dan `auth.service.ts` membaca `B_APP_URL` dari `$app/env/private`. `BACKEND_URL` di `hooks.server.ts` sebaiknya disatukan ke `B_APP_URL` agar hanya ada satu sumber konfigurasi di `.env`.
+6. **Validasi terpusat:** setiap `+page.server.ts` harus mengimpor parser/validator dari `src/lib/server/validation/<domain>-form.ts` dan helper primitif dari `src/lib/server/validation/helpers.ts` tanpa mendefinisikan ulang fungsi `isRecord`, `parseJson`, atau `toTrimmedString` secara inline.
+7. **Penanganan error:**
+   - Pada Form Actions: kembalikan `fail(status, { action, message })`.
+   - Pada `+server.ts`: kembalikan `Response.json({ success: false, message, errors }, { status })` (jangan pakai `json()` yang deprecated).
    - Khusus `401` setelah refresh gagal: panggil `redirect(303, '/sign-in')` **di luar** blok `try/catch` umum.
    - Error halaman SvelteKit 3: pastikan `App.Error` selalu menyertakan `status`.
 
@@ -582,7 +614,7 @@ omni-app/
 ### 8.4 Konvensi SvelteKit 3 & Batas Mock
 
 - **Zero Experimental:** dilarang mengaktifkan flag `experimental` di `vite.config.ts` dan dilarang membuat file `*.remote.ts`.
-- **Konvensi SvelteKit 3:** seluruh konfigurasi framework berada di `vite.config.ts`; gunakan subpath `#lib/*` lengkap dengan ekstensi file; import tipe hooks dari `@sveltejs/kit/hooks`; gunakan `refreshAll` (pengganti `invalidateAll`); gunakan `Response.json(...)` pada `+server.ts`.
+- **Konvensi SvelteKit 3:** seluruh konfigurasi framework berada di `vite.config.ts`; gunakan subpath `#lib/*` lengkap dengan ekstensi file; import tipe hooks dari `@sveltejs/kit/hooks`; import `ActionResult`/`SubmitFunction` dari `$app/forms`; gunakan `refreshAll` (pengganti `invalidateAll`); gunakan `Response.json(...)` pada `+server.ts`.
 - **SSR State Safety:** seluruh file di `src/lib/state/` wajib membungkus `$state()` di dalam `class` dan didistribusikan lewat `setContext`/`getContext` dari `+layout.svelte`.
 - **Mock Boundary:** `src/lib/mocks/` **hanya** boleh berisi array/object fixture sementara (tanpa business logic, formatter, atau helper pencarian). Segera hapus file mock dan seluruh import-nya begitu endpoint `b-app` selesai diintegrasikan.
 
@@ -592,52 +624,26 @@ omni-app/
 
 AI Agent harus mengeksekusi project ini secara bertahap dengan urutan logis berikut:
 
-### Phase 1: Initial Setup & Environment Verification
+### Phase 1–6: Foundation & BFF Migration (**Selesai**)
 
-1. Pastikan project `omni-app` menggunakan runtime Bun, `@sveltejs/kit` (`>= 3.4.1` / `3.5.3`), TypeScript 6, Vite 8, dan Tailwind CSS 4 (`@tailwindcss/vite`).
-2. Siapkan subpath import `"imports": { "#lib/*": "./src/lib/*" }` di `package.json`.
-3. Pasang font Poppins dan Geist Sans (via `@fontsource` atau Google Fonts yang diizinkan di CSP).
-4. Setup `shadcn-svelte` CLI (`bun x shadcn-svelte@latest init`) dan dependencies utama via Bun (`@lucide/svelte`, `mode-watcher`, `clsx`, `tailwind-merge`).
+- Initial setup, Tailwind CSS v4 tokens, `shadcn-svelte` (`sidebar-07`), i18n (`en`/`id`), dan layout shell.
+- Seluruh domain fitur aktif (`product/`, `inventory/`, `ecommerce/integration`, `pos/`, `cashier`, `user/`, `startup`, `sign-in`, `+layout.server.ts`) sudah bermigrasi ke BFF (`bAppRequest` / Form Actions / `routes/api/**/+server.ts`).
+- `src/lib/stores/auth.svelte.ts`, `src/lib/types/api.ts`, dan `src/routes/api/[...path]/+server.ts` sudah dihapus.
 
-### Phase 2: Design Tokens & Base Theme Verification
+### Phase 7: Cleanup, Validation Centralization & Final Verification (**Berikutnya**)
 
-1. Implementasikan nilai CSS variables Light Mode (`#F8FAFD`) dan Dark Mode (`#0F172A`) di `src/app.css` dengan sintaks Tailwind CSS v4 (`@import "tailwindcss";`, `@custom-variant dark`, `@theme inline`).
-2. Verifikasi toggle theme berjalan tanpa glitch.
-
-### Phase 3: Core Reusable UI Components
-
-1. Tambahkan komponen dasar shadcn-svelte yang dibutuhkan (`button`, `card`, `badge`, `input`, `avatar`, `dropdown-menu`, `sheet`, `table`, `tabs`, `tooltip`, `switch`, `dialog`).
-2. Buat composite components: `MetricCard.svelte`, `DataTable.svelte`, `LanguageSwitcher.svelte`, `ThemeToggle.svelte`.
-
-### Phase 4: Localization (i18n) Implementation
-
-1. Buat kamus bahasa `en.json` (default) dan `id.json`.
-2. Implementasikan state/context bahasa yang responsif dan menyimpan pilihan ke `localStorage` & Cookie.
-3. Pastikan seluruh label menggunakan translation key (contoh: `t('dashboard.totalRevenue')`).
-
-### Phase 5: Shell & Responsive Layout (Integrasi `sidebar-07`)
-
-1. Pasang block `sidebar-07` (`bun x shadcn-svelte@latest add sidebar-07`).
-2. Sesuaikan `nav-main.svelte`, branding header **Cronsyst v1.0.0**, `nav-user.svelte`, dan `Header.svelte`.
-
-### Phase 6: Modules & Views Implementation (Terintegrasi BFF)
-
-1. **Startup & Auth (`/startup`, `/sign-in`):** Inisialisasi Super Admin ke database `b-app` via Form Action, login dengan cookie refresh `HttpOnly` + _Remember Me_, dan nonaktifkan _Quick Demo Logins_ pada build produksi.
-2. **Overview Page (`/`):** 4 KPI cards, Omni Activity Chart, Recent Omnichannel Transaction Table.
-3. **Settings Page (`/settings/*`):** Preferensi bahasa, tema, profil, dan notifikasi.
-4. **Inventory Module (`/inventory/*`):** Warehouse, Stock Transfer, dan Stock Opname.
-5. **Product Module (`/product/*`):** Manage Product (+ dedicated `/product/manage/create`), Categories, dan Merk.
-6. **User Management Module (`/user/*`):** Manage User, Role, dan Access Matrix.
-7. **Point of Sale Module (`/pos/*` & `/cashier`):** POS Transactions, POS Setting, dan standalone Cashier Register.
-8. **E-Commerce Module (`/ecommerce/*`):** Orders (+ Mass Shipping), Copy Product, Integration, dan Setting (Webhook HMAC-SHA256 & Stock Deduction).
-9. **Data Module (`/data/*`):** Performance (Tabs: Orders & Product), Cost, dan Asset Valuation.
-
-### Phase 7: Code Review, Cleanliness & Verification
-
-1. Jalankan `bun run check` (`svelte-check`) untuk memastikan nol type error.
-2. Jalankan `bun run build` dengan adapter produksi (`@sveltejs/adapter-node` atau `@sveltejs/adapter-bun`).
-3. Verifikasi nol sisa `fetch('/api/v1/` di file `.svelte`, nol sisa folder `src/lib/data/`, dan nol flag `experimental` / `*.remote.ts`.
-4. Tes visual di mode Light (`#F8FAFD`) dan Dark (`#0F172A`), peralihan bahasa EN -> ID, serta pastikan `/startup` dan `/sign-in` terhubung penuh ke `b-app`.
+1. **Tahap 9A — Hapus `src/lib/data/`:**
+   - Pindahkan `ecommerce.ts`, `nested-categories.ts`, `performance-data.ts` ke `src/lib/mocks/`.
+   - Pindahkan `PosIdDateToken`, `TransactionIdFormatConfig`, dan `formatTransactionId` dari `src/lib/data/pos.ts` ke `src/lib/utils/format.ts`.
+   - Hapus `src/lib/data/role-access-data.ts`, `src/lib/data/pos.ts`, dan folder kosong `src/lib/data/`.
+2. **Tahap 9B — Sentralisasi Validator (`src/lib/server/validation/`):**
+   - Buat `helpers.ts` berisi `isRecord`, `parseJson`, `toTrimmedString`, `toFiniteNumber`, `isUuid`, `toPositiveInteger`, `parseBoolean`, `readNonEmptyFormString`.
+   - Ekstrak validator dari seluruh `+page.server.ts` ke `*-form.ts` sesuai modul (`product-form`, `category-form`, `brand-form`, `warehouse-form`, `stock-transfer-form`, `stock-opname-form`, `integration-form`, `pos-setting-form`, `cashier-form`, `user-manage-form`, `user-role-form`, `user-access-form`, `auth-form`).
+3. **Verifikasi Akhir:**
+   - Jalankan `bun run check` (`svelte-check`) untuk memastikan `0 errors`.
+   - Jalankan `bun run build` dengan adapter produksi (`@sveltejs/adapter-node` atau `@sveltejs/adapter-bun`).
+   - Verifikasi nol sisa `fetch('/api/v1/` di file `.svelte`, nol sisa folder `src/lib/data/`, nol validator inline duplikat di `+page.server.ts`, dan nol flag `experimental` / `*.remote.ts`.
+   - Tes visual di mode Light (`#F8FAFD`) dan Dark (`#0F172A`), peralihan bahasa EN -> ID, serta pastikan `/startup` dan `/sign-in` terhubung penuh ke `b-app`.
 
 ---
 
@@ -646,7 +652,7 @@ AI Agent harus mengeksekusi project ini secara bertahap dengan urutan logis beri
 Project dinyatakan selesai dan memenuhi standar apabila:
 
 1. **Tech Stack & Runtime Match:** Menggunakan Bun + SvelteKit 3 (`>= 3.4.1`) + TypeScript 6 + Tailwind CSS 4 + `shadcn-svelte` (`@lucide/svelte` tunggal) tanpa flag `experimental` dan tanpa `*.remote.ts`.
-2. **BFF & Keamanan Produksi:** Seluruh akses ke `b-app` melewati server SvelteKit (`load`, Form Actions, dan `+server.ts` minimal); `b-app` terisolasi di jaringan internal Docker kecuali exact-match route webhook Shopee; CSRF/Origin (`paths.origin`/header proxy) dan CSP `mode: 'auto'` aktif di `vite.config.ts`.
-3. **Auth & Startup Aman:** `/startup` & `/sign-in` terhubung penuh ke PostgreSQL `b-app` (tanpa `localStorage` untuk flag inisialisasi/kredensial) dan _Quick Demo Logins_ nonaktif di produksi.
-4. **Clean Code, DRY & Mock Boundary:** Nol penggunaan `any`, nol `src/lib/data/` tersisa, seluruh dummy terisolasi di `src/lib/mocks/` tanpa helper/business logic, dan state client aman SSR (`class` + context).
+2. **BFF & Keamanan Produksi:** Seluruh akses ke `b-app` melewati server SvelteKit (`load`, Form Actions, dan `+server.ts` minimal tanpa `[...path]` proxy); `b-app` terisolasi di jaringan internal Docker kecuali exact-match route webhook Shopee; CSRF/Origin (`paths.origin`/header proxy) dan CSP `mode: 'auto'` aktif di `vite.config.ts`.
+3. **Auth & Startup Aman:** `/startup` & `/sign-in` terhubung penuh ke PostgreSQL `b-app` (tanpa `localStorage` untuk flag inisialisasi/kredensial), logout melalui `POST /api/auth/logout`, dan _Quick Demo Logins_ nonaktif di produksi.
+4. **Clean Code, DRY, Validasi & Mock Boundary:** Nol penggunaan `any`, nol `src/lib/data/` tersisa, seluruh dummy terisolasi di `src/lib/mocks/` tanpa helper/business logic, seluruh validator form tersentralisasi di `src/lib/server/validation/`, dan state client aman SSR (`class` + context).
 5. **Visual, Responsiveness & Bilingual:** Background Light `#F8FAFD`, Dark `#0F172A`, font Poppins & Geist, responsif penuh, serta EN (default) <-> ID bekerja mulus tanpa merusak layout.
