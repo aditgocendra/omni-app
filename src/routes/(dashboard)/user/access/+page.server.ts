@@ -6,23 +6,7 @@ import {
 	resetRolePermissions,
 	updateRolePermissions
 } from '#lib/server/services/rbac.service.ts';
-
-function isStringArray(value: unknown): value is string[] {
-	return (
-		Array.isArray(value) &&
-		value.every((item) => typeof item === 'string')
-	);
-}
-
-function readNonEmptyString(formData: FormData, key: string): string | null {
-	const value = formData.get(key);
-	if (typeof value !== 'string') {
-		return null;
-	}
-
-	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : null;
-}
+import { parsePermissionCodes, parseRoleId } from '#lib/server/validation/user-access-form.ts';
 
 export const load: PageServerLoad = async (event) => {
 	try {
@@ -40,7 +24,7 @@ export const load: PageServerLoad = async (event) => {
 export const actions: Actions = {
 	resetPermissions: async (event) => {
 		const formData = await event.request.formData();
-		const roleId = readNonEmptyString(formData, 'roleId');
+		const roleId = parseRoleId(formData);
 
 		if (!roleId) {
 			return fail(400, {
@@ -66,7 +50,7 @@ export const actions: Actions = {
 
 	savePermissions: async (event) => {
 		const formData = await event.request.formData();
-		const roleId = readNonEmptyString(formData, 'roleId');
+		const roleId = parseRoleId(formData);
 
 		if (!roleId) {
 			return fail(400, {
@@ -75,32 +59,18 @@ export const actions: Actions = {
 			});
 		}
 
-		const rawPermissionCodes = formData.get('permissionCodes');
-		if (typeof rawPermissionCodes !== 'string') {
+		const permissions = parsePermissionCodes(formData);
+
+		if (!permissions.ok) {
 			return fail(400, {
 				action: 'savePermissions' as const,
-				message: 'Daftar permission tidak valid.'
-			});
-		}
-
-		let parsed: unknown = null;
-		try {
-			parsed = JSON.parse(rawPermissionCodes);
-		} catch {
-			parsed = null;
-		}
-
-		const permissionCodes = isStringArray(parsed) ? parsed : null;
-		if (!permissionCodes) {
-			return fail(400, {
-				action: 'savePermissions' as const,
-				message: 'Daftar permission tidak valid.'
+				message: permissions.message
 			});
 		}
 
 		try {
 			const detail = await updateRolePermissions(event, roleId, {
-				permissionCodes
+				permissionCodes: permissions.value
 			});
 			return { action: 'savePermissions' as const, detail };
 		} catch (err: unknown) {

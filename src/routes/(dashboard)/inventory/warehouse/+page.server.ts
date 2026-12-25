@@ -1,6 +1,5 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import type { WarehouseWritePayload } from '#lib/contracts/inventory.ts';
 import {
 	createWarehouse,
 	deleteWarehouse,
@@ -9,132 +8,11 @@ import {
 	updateWarehouse
 } from '#lib/server/services/warehouse.service.ts';
 import { BAppError } from '#lib/server/hono-client.ts';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isUnknownArray(value: unknown): value is unknown[] {
-	return Array.isArray(value);
-}
-
-function parseWarehousePayload(raw: FormDataEntryValue | null): WarehouseWritePayload | null {
-	if (typeof raw !== 'string') {
-		return null;
-	}
-
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw);
-	} catch {
-		return null;
-	}
-
-	const record = isRecord(parsed) ? parsed : null;
-	if (!record) {
-		return null;
-	}
-
-	const nameValue = record.name;
-	if (typeof nameValue !== 'string') {
-		return null;
-	}
-	const name = nameValue.trim();
-	if (name.length === 0) {
-		return null;
-	}
-
-	const userIdValue = record.userId;
-	let userId: string | null;
-	if (userIdValue === null) {
-		userId = null;
-	} else if (typeof userIdValue === 'string') {
-		const trimmedUserId = userIdValue.trim();
-		userId = trimmedUserId.length > 0 ? trimmedUserId : null;
-	} else {
-		return null;
-	}
-
-	const addressValue = record.address;
-	let address: string | null;
-	if (addressValue === null) {
-		address = null;
-	} else if (typeof addressValue === 'string') {
-		const trimmedAddress = addressValue.trim();
-		address = trimmedAddress.length > 0 ? trimmedAddress : null;
-	} else {
-		return null;
-	}
-
-	const isActiveValue = record.isActive;
-	if (typeof isActiveValue !== 'boolean') {
-		return null;
-	}
-
-	const codeValue = record.code;
-	let code: string | undefined;
-	if (codeValue !== undefined) {
-		if (typeof codeValue !== 'string') {
-			return null;
-		}
-		const trimmedCode = codeValue.trim();
-		if (trimmedCode.length === 0) {
-			return null;
-		}
-		code = trimmedCode;
-	}
-
-	return code !== undefined
-		? { code, name, userId, address, isActive: isActiveValue }
-		: { name, userId, address, isActive: isActiveValue };
-}
-
-function parseWarehouseId(raw: FormDataEntryValue | null): string | null {
-	if (typeof raw !== 'string') {
-		return null;
-	}
-	const id = raw.trim();
-	return id.length > 0 ? id : null;
-}
-
-function parseWarehouseIds(entries: FormDataEntryValue[]): string[] | null {
-	const ids = new Set<string>();
-
-	for (const entry of entries) {
-		if (typeof entry !== 'string') {
-			return null;
-		}
-		const trimmedEntry = entry.trim();
-		if (trimmedEntry.length === 0) {
-			continue;
-		}
-		if (trimmedEntry.startsWith('[')) {
-			let parsed: unknown;
-			try {
-				parsed = JSON.parse(trimmedEntry);
-			} catch {
-				return null;
-			}
-			const parsedItems = isUnknownArray(parsed) ? parsed : null;
-			if (!parsedItems) {
-				return null;
-			}
-			for (const item of parsedItems) {
-				if (typeof item !== 'string') {
-					return null;
-				}
-				const id = item.trim();
-				if (id.length > 0) {
-					ids.add(id);
-				}
-			}
-		} else {
-			ids.add(trimmedEntry);
-		}
-	}
-
-	return ids.size > 0 ? Array.from(ids) : null;
-}
+import {
+	parseWarehouseId,
+	parseWarehouseIds,
+	parseWarehousePayload
+} from '#lib/server/validation/warehouse-form.ts';
 
 export const load: PageServerLoad = async (event) => {
 	try {

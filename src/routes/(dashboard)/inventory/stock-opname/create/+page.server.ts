@@ -1,34 +1,12 @@
 import { fail, redirect } from "@sveltejs/kit";
-import type { StockOpnamePayload } from "#lib/contracts/inventory.ts";
 import { BAppError } from "#lib/server/hono-client.ts";
 import {
 	completeOpname,
 	createOpname,
 	listOpnameRecorders,
 } from "#lib/server/services/stock-opname.service.ts";
+import { parseStockOpnamePayload } from "#lib/server/validation/stock-opname-form.ts";
 import type { Actions, PageServerLoad } from "./$types";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parsePayload(
-	raw: FormDataEntryValue | null,
-): StockOpnamePayload | null {
-	if (typeof raw !== "string") return null;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(raw);
-	} catch {
-		return null;
-	}
-	const record = isRecord(parsed) ? parsed : null;
-	if (!record) return null;
-	const items = record.items;
-	const warehouseId = record.warehouseId;
-	if (!Array.isArray(items) || typeof warehouseId !== "string") return null;
-	return parsed as StockOpnamePayload;
-}
 
 export const load: PageServerLoad = async (event) => {
 	try {
@@ -45,7 +23,7 @@ export const load: PageServerLoad = async (event) => {
 export const actions: Actions = {
 	save: async (event) => {
 		const formData = await event.request.formData();
-		const payload = parsePayload(formData.get("payload"));
+		const payload = parseStockOpnamePayload(formData.get("payload"));
 		const complete = formData.get("complete") === "true";
 
 		if (!payload) {

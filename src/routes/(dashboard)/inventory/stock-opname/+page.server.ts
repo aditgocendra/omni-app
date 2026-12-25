@@ -11,14 +11,14 @@ import {
 	deleteOpnames,
 	listOpnames,
 } from "#lib/server/services/stock-opname.service.ts";
+import {
+	extractStockOpnameIds,
+	parsePositiveInt,
+	parseStatus,
+} from "#lib/server/validation/stock-opname-form.ts";
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
-const OPNAME_STATUSES: readonly StockOpnameStatus[] = [
-	"DRAFT",
-	"COMPLETED",
-	"CANCELLED",
-];
 
 type StockOpnamePageData = {
 	items: StockOpnameSummary[];
@@ -30,46 +30,6 @@ type StockOpnamePageData = {
 	status: StockOpnameStatus | "all";
 	loadError: string | null;
 };
-
-function parsePositiveInt(value: string | null, fallback: number): number {
-	if (!value || !/^\d+$/.test(value)) return fallback;
-	const parsed = Number(value);
-	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
-}
-
-function parseStatus(value: string | null): StockOpnameStatus | null {
-	if (!value) return null;
-	return OPNAME_STATUSES.find((status) => status === value) ?? null;
-}
-
-function parseJsonStringArray(value: string): string[] {
-	try {
-		const parsed: unknown = JSON.parse(value);
-		if (!Array.isArray(parsed)) return [];
-		const items: unknown[] = parsed;
-		return items.filter((item): item is string => typeof item === "string");
-	} catch {
-		return [];
-	}
-}
-
-function extractIds(entries: FormDataEntryValue[]): string[] {
-	const rawValues = entries.filter(
-		(entry): entry is string => typeof entry === "string",
-	);
-
-	const singleValue = rawValues.length === 1 ? rawValues[0] : undefined;
-	const values =
-		singleValue && singleValue.trim().startsWith("[")
-			? parseJsonStringArray(singleValue)
-			: rawValues;
-
-	return Array.from(
-		new Set(
-			values.map((value) => value.trim()).filter((value) => value.length > 0),
-		),
-	);
-}
 
 export const load: PageServerLoad = async (event) => {
 	const params = event.url.searchParams;
@@ -146,7 +106,7 @@ export const actions: Actions = {
 
 	deleteMany: async (event) => {
 		const formData = await event.request.formData();
-		const ids = extractIds(formData.getAll("ids"));
+		const ids = extractStockOpnameIds(formData.getAll("ids"));
 
 		if (ids.length === 0) {
 			return fail(400, {

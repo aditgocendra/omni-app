@@ -1,7 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import type { RoleOption } from '#lib/contracts/rbac.ts';
-import type { CreateUserRequestPayload, UpdateUserRequestPayload } from '#lib/contracts/user.ts';
 import { BAppError } from '#lib/server/hono-client.ts';
 import { getRoles } from '#lib/server/services/rbac.service.ts';
 import {
@@ -12,59 +11,14 @@ import {
 	updateUser,
 	updateUserStatus
 } from '#lib/server/services/user.service.ts';
-
-type AllowedUserStatus = 'ACTIVE' | 'INACTIVE';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function parseJson(value: unknown): unknown {
-	if (typeof value !== 'string') {
-		return null;
-	}
-
-	const trimmed = value.trim();
-	if (trimmed.length === 0) {
-		return null;
-	}
-
-	try {
-		return JSON.parse(trimmed) as unknown;
-	} catch {
-		return null;
-	}
-}
-
-function toTrimmedString(value: unknown): string {
-	return typeof value === 'string' ? value.trim() : '';
-}
-
-function parseUserStatus(value: unknown): AllowedUserStatus | null {
-	const normalized = toTrimmedString(value).toUpperCase();
-	if (normalized === 'ACTIVE' || normalized === 'INACTIVE') {
-		return normalized;
-	}
-
-	return null;
-}
-
-function parseIdList(value: unknown): string[] {
-	if (!Array.isArray(value)) {
-		return [];
-	}
-
-	const ids = new Set<string>();
-	const items: unknown[] = value;
-	for (const item of items) {
-		const id = toTrimmedString(item);
-		if (id.length > 0) {
-			ids.add(id);
-		}
-	}
-
-	return [...ids];
-}
+import {
+	parseBulkDeleteUserIds,
+	parseCreateUserPayload,
+	parseDeleteUserPayload,
+	parseResetUserPasswordPayload,
+	parseUpdateUserPayload,
+	parseUpdateUserStatusPayload
+} from '#lib/server/validation/user-manage-form.ts';
 
 export const load: PageServerLoad = async (event) => {
 	try {
@@ -88,49 +42,14 @@ export const load: PageServerLoad = async (event) => {
 export const actions: Actions = {
 	create: async (event) => {
 		const formData = await event.request.formData();
-		const parsed = parseJson(formData.get('payload'));
-		const record = isRecord(parsed) ? parsed : null;
+		const result = parseCreateUserPayload(formData);
 
-		if (!record) {
-			return fail(400, { action: 'create' as const, message: 'Data pengguna tidak valid.' });
-		}
-
-		const fullName = toTrimmedString(record.fullName);
-		const email = toTrimmedString(record.email).toLowerCase();
-		const role = toTrimmedString(record.role);
-		const status = parseUserStatus(record.status);
-		const phoneNumber = toTrimmedString(record.phoneNumber);
-		const password = typeof record.password === 'string' ? record.password : '';
-
-		if (!fullName) {
-			return fail(400, { action: 'create' as const, message: 'Nama lengkap wajib diisi.' });
-		}
-		if (!email) {
-			return fail(400, { action: 'create' as const, message: 'Email wajib diisi.' });
-		}
-		if (!role) {
-			return fail(400, { action: 'create' as const, message: 'Role wajib dipilih.' });
-		}
-		if (!status) {
-			return fail(400, { action: 'create' as const, message: 'Status pengguna tidak valid.' });
-		}
-		if (password.length === 0) {
-			return fail(400, { action: 'create' as const, message: 'Password wajib diisi.' });
-		}
-
-		const payload: CreateUserRequestPayload = {
-			fullName,
-			email,
-			role,
-			status,
-			password
-		};
-		if (phoneNumber) {
-			payload.phoneNumber = phoneNumber;
+		if (!result.ok) {
+			return fail(400, { action: 'create' as const, message: result.message });
 		}
 
 		try {
-			await createUser(event, payload);
+			await createUser(event, result.value);
 			return { action: 'create' as const };
 		} catch (err) {
 			if (err instanceof BAppError) {
@@ -143,49 +62,15 @@ export const actions: Actions = {
 
 	update: async (event) => {
 		const formData = await event.request.formData();
-		const parsed = parseJson(formData.get('payload'));
-		const record = isRecord(parsed) ? parsed : null;
+		const result = parseUpdateUserPayload(formData);
 
-		if (!record) {
-			return fail(400, { action: 'update' as const, message: 'Data pengguna tidak valid.' });
-		}
-
-		const id = toTrimmedString(record.id) || toTrimmedString(formData.get('id'));
-		const fullName = toTrimmedString(record.fullName);
-		const email = toTrimmedString(record.email).toLowerCase();
-		const role = toTrimmedString(record.role);
-		const status = parseUserStatus(record.status);
-		const phoneNumber = toTrimmedString(record.phoneNumber);
-
-		if (!id) {
-			return fail(400, { action: 'update' as const, message: 'ID pengguna wajib diisi.' });
-		}
-		if (!fullName) {
-			return fail(400, { action: 'update' as const, message: 'Nama lengkap wajib diisi.' });
-		}
-		if (!email) {
-			return fail(400, { action: 'update' as const, message: 'Email wajib diisi.' });
-		}
-		if (!role) {
-			return fail(400, { action: 'update' as const, message: 'Role wajib dipilih.' });
-		}
-		if (!status) {
-			return fail(400, { action: 'update' as const, message: 'Status pengguna tidak valid.' });
-		}
-
-		const payload: UpdateUserRequestPayload = {
-			fullName,
-			email,
-			role,
-			status
-		};
-		if (phoneNumber) {
-			payload.phoneNumber = phoneNumber;
+		if (!result.ok) {
+			return fail(400, { action: 'update' as const, message: result.message });
 		}
 
 		try {
-			await updateUser(event, id, payload);
-			return { action: 'update' as const, id };
+			await updateUser(event, result.value.id, result.value.payload);
+			return { action: 'update' as const, id: result.value.id };
 		} catch (err) {
 			if (err instanceof BAppError) {
 				return fail(err.status, { action: 'update' as const, message: err.message });
@@ -197,27 +82,22 @@ export const actions: Actions = {
 
 	updateStatus: async (event) => {
 		const formData = await event.request.formData();
-		const parsed = parseJson(formData.get('payload'));
-		const record = isRecord(parsed) ? parsed : null;
-		const id = toTrimmedString(record?.id) || toTrimmedString(formData.get('id'));
-		const status = parseUserStatus(record?.status) ?? parseUserStatus(formData.get('status'));
+		const result = parseUpdateUserStatusPayload(formData);
 
-		if (!id) {
+		if (!result.ok) {
 			return fail(400, {
 				action: 'updateStatus' as const,
-				message: 'ID pengguna wajib diisi.'
-			});
-		}
-		if (!status) {
-			return fail(400, {
-				action: 'updateStatus' as const,
-				message: 'Status pengguna tidak valid.'
+				message: result.message
 			});
 		}
 
 		try {
-			await updateUserStatus(event, id, { status });
-			return { action: 'updateStatus' as const, id, status };
+			await updateUserStatus(event, result.value.id, { status: result.value.status });
+			return {
+				action: 'updateStatus' as const,
+				id: result.value.id,
+				status: result.value.status
+			};
 		} catch (err) {
 			if (err instanceof BAppError) {
 				return fail(err.status, { action: 'updateStatus' as const, message: err.message });
@@ -229,35 +109,18 @@ export const actions: Actions = {
 
 	resetPassword: async (event) => {
 		const formData = await event.request.formData();
-		const parsed = parseJson(formData.get('payload'));
-		const record = isRecord(parsed) ? parsed : null;
-		const id = toTrimmedString(record?.id) || toTrimmedString(formData.get('id'));
-		const payloadPassword = record?.password;
-		const formPassword = formData.get('password');
-		let password = '';
+		const result = parseResetUserPasswordPayload(formData);
 
-		if (typeof payloadPassword === 'string' && payloadPassword.length > 0) {
-			password = payloadPassword;
-		} else if (typeof formPassword === 'string') {
-			password = formPassword;
-		}
-
-		if (!id) {
+		if (!result.ok) {
 			return fail(400, {
 				action: 'resetPassword' as const,
-				message: 'ID pengguna wajib diisi.'
-			});
-		}
-		if (password.length < 6) {
-			return fail(400, {
-				action: 'resetPassword' as const,
-				message: 'Password minimal 6 karakter.'
+				message: result.message
 			});
 		}
 
 		try {
-			await resetUserPassword(event, id, { password });
-			return { action: 'resetPassword' as const, id };
+			await resetUserPassword(event, result.value.id, { password: result.value.password });
+			return { action: 'resetPassword' as const, id: result.value.id };
 		} catch (err) {
 			if (err instanceof BAppError) {
 				return fail(err.status, { action: 'resetPassword' as const, message: err.message });
@@ -269,17 +132,15 @@ export const actions: Actions = {
 
 	delete: async (event) => {
 		const formData = await event.request.formData();
-		const parsed = parseJson(formData.get('payload'));
-		const record = isRecord(parsed) ? parsed : null;
-		const id = toTrimmedString(record?.id) || toTrimmedString(formData.get('id'));
+		const result = parseDeleteUserPayload(formData);
 
-		if (!id) {
-			return fail(400, { action: 'delete' as const, message: 'ID pengguna wajib diisi.' });
+		if (!result.ok) {
+			return fail(400, { action: 'delete' as const, message: result.message });
 		}
 
 		try {
-			await deleteUser(event, id);
-			return { action: 'delete' as const, id };
+			await deleteUser(event, result.value);
+			return { action: 'delete' as const, id: result.value };
 		} catch (err) {
 			if (err instanceof BAppError) {
 				return fail(err.status, { action: 'delete' as const, message: err.message });
@@ -291,43 +152,14 @@ export const actions: Actions = {
 
 	bulkDelete: async (event) => {
 		const formData = await event.request.formData();
-		const parsed = parseJson(formData.get('payload'));
-		const collected = new Set<string>();
+		const ids = parseBulkDeleteUserIds(formData);
 
-		if (Array.isArray(parsed)) {
-			for (const id of parseIdList(parsed)) {
-				collected.add(id);
-			}
-		} else if (isRecord(parsed)) {
-			for (const id of parseIdList(parsed.ids)) {
-				collected.add(id);
-			}
-		}
-
-		for (const entry of formData.getAll('ids')) {
-			const trimmed = toTrimmedString(entry);
-			if (!trimmed) {
-				continue;
-			}
-
-			const parsedEntry = parseJson(trimmed);
-			const entryIds = Array.isArray(parsedEntry)
-				? parseIdList(parsedEntry)
-				: parseIdList([trimmed]);
-
-			for (const id of entryIds) {
-				collected.add(id);
-			}
-		}
-
-		if (collected.size === 0) {
+		if (ids.length === 0) {
 			return fail(400, {
 				action: 'bulkDelete' as const,
 				message: 'Tidak ada pengguna yang dipilih.'
 			});
 		}
-
-		const ids = [...collected];
 
 		try {
 			const result = await bulkDeleteUsers(event, { ids });

@@ -1,63 +1,26 @@
 import type {
+	AddStockBatchPayload,
 	CreateProductPayload,
 	ProductImageInput,
 	ProductVariantInput,
 	UpdateProductPayload
 } from '#lib/contracts/product.ts';
+import {
+	isRecord,
+	isUuid,
+	parseJson,
+	toFiniteNumber,
+	toPositiveInteger,
+	toTrimmedString
+} from './helpers.ts';
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export { isRecord, parseJson, toTrimmedString, toFiniteNumber, isUuid } from './helpers.ts';
 
 export class ProductFormValidationError extends Error {
 	constructor(message: string) {
 		super(message);
 		this.name = 'ProductFormValidationError';
 	}
-}
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export function parseJson(value: unknown): unknown {
-	if (typeof value !== 'string') {
-		return value;
-	}
-	const trimmed = value.trim();
-	if (trimmed === '') {
-		return null;
-	}
-	try {
-		return JSON.parse(trimmed) as unknown;
-	} catch {
-		return null;
-	}
-}
-
-export function toTrimmedString(value: unknown): string | null {
-	if (typeof value !== 'string') {
-		return null;
-	}
-	const trimmed = value.trim();
-	return trimmed === '' ? null : trimmed;
-}
-
-export function toFiniteNumber(value: unknown): number | null {
-	if (typeof value === 'number') {
-		return Number.isFinite(value) ? value : null;
-	}
-	if (typeof value === 'string') {
-		const trimmed = value.trim();
-		if (trimmed === '') {
-			return null;
-		}
-		const parsed = Number(trimmed);
-		return Number.isFinite(parsed) ? parsed : null;
-	}
-	return null;
-}
-
-export function isUuid(value: unknown): value is string {
-	return typeof value === 'string' && UUID_PATTERN.test(value);
 }
 
 function requireTrimmedString(value: unknown, label: string): string {
@@ -282,5 +245,125 @@ export function parseUpdateProductPayload(raw: unknown): UpdateProductPayload {
 		images,
 		variants
 	};
+}
+
+function toActionTrimmedString(value: unknown): string {
+	if (typeof value === 'number' && Number.isFinite(value)) {
+		return String(value);
+	}
+	return toTrimmedString(value) ?? '';
+}
+
+const PRODUCT_ID_FIELDS = ['ids', 'id', 'ids[]', 'productIds', 'selectedIds'] as const;
+
+function extractProductIds(formData: FormData): string[] {
+	const ids = new Set<string>();
+
+	const addValue = (value: unknown): void => {
+		if (Array.isArray(value)) {
+			const items: unknown[] = value;
+			for (const item of items) {
+				addValue(item);
+			}
+			return;
+		}
+
+		const text = toActionTrimmedString(value);
+		if (!text) return;
+
+		if (text.startsWith('[')) {
+			const parsed = parseJson(text);
+			if (Array.isArray(parsed)) {
+				const items: unknown[] = parsed;
+				for (const item of items) {
+					addValue(item);
+				}
+				return;
+			}
+		}
+
+		ids.add(text);
+	};
+
+	for (const field of PRODUCT_ID_FIELDS) {
+		for (const value of formData.getAll(field)) {
+			addValue(value);
+		}
+	}
+
+	return Array.from(ids);
+}
+
+export function parseDeleteProductFormData(formData: FormData): string {
+	const id = toActionTrimmedString(formData.get('id'));
+	if (!id) {
+		throw new ProductFormValidationError('Product ID is required.');
+	}
+	return id;
+}
+
+export function parseDeleteManyProductsFormData(formData: FormData): string[] {
+	const ids = extractProductIds(formData);
+	if (ids.length === 0) {
+		throw new ProductFormValidationError('No products selected.');
+	}
+	return ids;
+}
+
+export function parseAddStockBatchFormData(formData: FormData): AddStockBatchPayload {
+	const rawPayload = formData.get('payload');
+	const parsedPayload = typeof rawPayload === 'string' ? parseJson(rawPayload) : null;
+	const payloadRecord = isRecord(parsedPayload) ? parsedPayload : null;
+
+	const readField = (key: string): unknown => {
+		if (payloadRecord !== null && key in payloadRecord) {
+			return payloadRecord[key];
+		}
+		return formData.get(key);
+	};
+
+	const warehouseId = toActionTrimmedString(readField('warehouseId'));
+	const variantId = toActionTrimmedString(readField('variantId'));
+	const qty = toPositiveInteger(readField('qty'));
+	const costPrice = toFiniteNumber(readField('costPrice'));
+	const sellingPrice = toFiniteNumber(readField('sellingPrice'));
+
+	if (!warehouseId) {
+		throw new ProductFormValidationError('Warehouse is required.');
+	}
+
+	if (!variantId) {
+		throw new ProductFormValidationError('Variant is required.');
+	}
+
+	if (qty === null) {
+		throw new ProductFormValidationError('Quantity must be a positive integer.');
+	}
+
+	if (costPrice === null || !Number.isFinite(costPrice) || costPrice <= 0) {
+		throw new ProductFormValidationError('Cost price must be a positive number.');
+	}
+
+	const payload: AddStockBatchPayload = {
+		warehouseId,
+		variantId,
+		qty,
+		costPrice,
+		status: 'ACTIVE'
+	};
+
+	if (sellingPrice !== null && Number.isFinite(sellingPrice) && sellingPrice > 0) {
+		payload.sellingPrice = sellingPrice;
+	}
+
+	return payload;
+}
+
+export function parseActivateInboundFormData(formData: FormData): string {
+	const inventoryId = toActionTrimmedString(formData.get('inventoryId'));
+	if (!inventoryId) {
+		throw new ProductFormValidationError('Inventory ID is required.');
+	}
+	return inventoryId;
 }
 

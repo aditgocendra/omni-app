@@ -1,6 +1,5 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import type { UpdateStoreSettingsBody } from '#lib/contracts/integration.ts';
 import { BAppError } from '#lib/server/hono-client.ts';
 import {
 	disconnectStore,
@@ -9,54 +8,11 @@ import {
 	resyncStore,
 	updateStoreSettings
 } from '#lib/server/services/integration.service.ts';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function parseJson(value: unknown): unknown {
-	if (typeof value !== 'string') {
-		return undefined;
-	}
-
-	const trimmed = value.trim();
-	if (trimmed.length === 0) {
-		return undefined;
-	}
-
-	try {
-		return JSON.parse(trimmed) as unknown;
-	} catch {
-		return undefined;
-	}
-}
-
-function toTrimmedString(value: unknown): string | null {
-	if (typeof value !== 'string') {
-		return null;
-	}
-
-	const trimmed = value.trim();
-	return trimmed.length > 0 ? trimmed : null;
-}
-
-function parseBoolean(value: unknown): boolean | null {
-	if (typeof value === 'boolean') {
-		return value;
-	}
-
-	if (typeof value === 'string') {
-		const normalized = value.trim().toLowerCase();
-		if (normalized === 'true') {
-			return true;
-		}
-		if (normalized === 'false') {
-			return false;
-		}
-	}
-
-	return null;
-}
+import {
+	parseConnectShopeeForm,
+	parseStoreIdForm,
+	parseUpdateSettingsForm
+} from '#lib/server/validation/integration-form.ts';
 
 export const load: PageServerLoad = async (event) => {
 	try {
@@ -73,32 +29,18 @@ export const load: PageServerLoad = async (event) => {
 export const actions: Actions = {
 	connectShopee: async (event) => {
 		const formData = await event.request.formData();
-
-		const channelInput = formData.get('channel');
-		if (channelInput !== null) {
-			const channel = toTrimmedString(channelInput);
-			if (channel === null || channel.toLowerCase() !== 'shopee') {
-				return fail(400, {
-					action: 'connectShopee' as const,
-					message: 'Saat ini hanya integrasi Shopee yang tersedia.'
-				});
-			}
-		}
-
-		const warehouseId = toTrimmedString(formData.get('warehouseId'));
-		if (!warehouseId) {
+		const parsed = parseConnectShopeeForm(formData);
+		if (!parsed.ok) {
 			return fail(400, {
 				action: 'connectShopee' as const,
-				message: 'ID gudang wajib diisi.'
+				message: parsed.message
 			});
 		}
 
-		const userId = toTrimmedString(formData.get('userId'));
-
 		try {
 			const res = await getShopeeAuthUrl(event, {
-				warehouseId,
-				...(userId !== null ? { userId } : {})
+				warehouseId: parsed.warehouseId,
+				...(parsed.userId !== null ? { userId: parsed.userId } : {})
 			});
 			return { action: 'connectShopee' as const, authUrl: res.authUrl };
 		} catch (err) {
@@ -114,17 +56,16 @@ export const actions: Actions = {
 
 	resync: async (event) => {
 		const formData = await event.request.formData();
-
-		const id = toTrimmedString(formData.get('id'));
-		if (!id) {
+		const parsed = parseStoreIdForm(formData);
+		if (!parsed.ok) {
 			return fail(400, {
 				action: 'resync' as const,
-				message: 'ID toko wajib diisi.'
+				message: parsed.message
 			});
 		}
 
 		try {
-			const store = await resyncStore(event, id);
+			const store = await resyncStore(event, parsed.id);
 			return { action: 'resync' as const, store };
 		} catch (err) {
 			if (err instanceof BAppError) {
@@ -139,58 +80,16 @@ export const actions: Actions = {
 
 	updateSettings: async (event) => {
 		const formData = await event.request.formData();
-
-		const id = toTrimmedString(formData.get('id'));
-		if (!id) {
+		const parsed = parseUpdateSettingsForm(formData);
+		if (!parsed.ok) {
 			return fail(400, {
 				action: 'updateSettings' as const,
-				message: 'ID toko wajib diisi.'
+				message: parsed.message
 			});
-		}
-
-		const payloadValue = parseJson(formData.get('payload'));
-		const payloadRecord = isRecord(payloadValue) ? payloadValue : null;
-
-		const syncStock = parseBoolean(
-			payloadRecord !== null ? payloadRecord.syncStock : formData.get('syncStock')
-		);
-		const syncOrders = parseBoolean(
-			payloadRecord !== null ? payloadRecord.syncOrders : formData.get('syncOrders')
-		);
-		if (syncStock === null || syncOrders === null) {
-			return fail(400, {
-				action: 'updateSettings' as const,
-				message: 'Pengaturan sinkronisasi tidak valid.'
-			});
-		}
-
-		const accountLabelSource =
-			payloadRecord !== null
-				? payloadRecord.accountLabel
-				: formData.get('accountLabel');
-		const accountLabel = toTrimmedString(accountLabelSource);
-		if (accountLabel !== null && accountLabel.length > 100) {
-			return fail(400, {
-				action: 'updateSettings' as const,
-				message: 'Label akun maksimal 100 karakter.'
-			});
-		}
-
-		const userIdSource =
-			payloadRecord !== null ? payloadRecord.userId : formData.get('userId');
-		const userId = toTrimmedString(userIdSource);
-
-		const body: UpdateStoreSettingsBody = {
-			syncStock,
-			syncOrders,
-			accountLabel
-		};
-		if (userId !== null) {
-			body.userId = userId;
 		}
 
 		try {
-			const store = await updateStoreSettings(event, id, body);
+			const store = await updateStoreSettings(event, parsed.id, parsed.body);
 			return { action: 'updateSettings' as const, store };
 		} catch (err) {
 			if (err instanceof BAppError) {
@@ -205,17 +104,16 @@ export const actions: Actions = {
 
 	disconnect: async (event) => {
 		const formData = await event.request.formData();
-
-		const id = toTrimmedString(formData.get('id'));
-		if (!id) {
+		const parsed = parseStoreIdForm(formData);
+		if (!parsed.ok) {
 			return fail(400, {
 				action: 'disconnect' as const,
-				message: 'ID toko wajib diisi.'
+				message: parsed.message
 			});
 		}
 
 		try {
-			const store = await disconnectStore(event, id);
+			const store = await disconnectStore(event, parsed.id);
 			return { action: 'disconnect' as const, store };
 		} catch (err) {
 			if (err instanceof BAppError) {

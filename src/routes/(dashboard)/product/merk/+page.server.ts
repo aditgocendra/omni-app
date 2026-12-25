@@ -1,10 +1,5 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions } from './$types';
-import {
-	BRAND_NAME_MAX_LENGTH,
-	BRAND_NAME_MIN_LENGTH,
-	type BrandWritePayload
-} from '#lib/contracts/product.ts';
 import { BAppError } from '#lib/server/hono-client.ts';
 import {
 	createBrand,
@@ -12,126 +7,15 @@ import {
 	deleteBrands,
 	updateBrand
 } from '#lib/server/services/product.service.ts';
-
-const BRAND_NAME_ERROR = 'Brand name must be between 2 and 100 characters';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function parseJson(value: unknown): unknown {
-	if (typeof value !== 'string') return null;
-	const trimmed = value.trim();
-	if (trimmed === '') return null;
-
-	try {
-		const parsed: unknown = JSON.parse(trimmed);
-		return parsed;
-	} catch {
-		return null;
-	}
-}
-
-function readField(source: Record<string, unknown> | null, key: string): unknown {
-	if (!source) return undefined;
-	return source[key];
-}
-
-function readId(source: Record<string, unknown> | null): string {
-	const raw = readField(source, 'id');
-	if (typeof raw === 'string') return raw.trim();
-	if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
-	return '';
-}
-
-function collectIds(value: unknown, target: Set<string>): void {
-	if (typeof value === 'string') {
-		const trimmed = value.trim();
-		if (trimmed === '') return;
-
-		const parsed = parseJson(trimmed);
-		if (Array.isArray(parsed)) {
-			for (const entry of parsed) collectIds(entry, target);
-			return;
-		}
-
-		target.add(trimmed);
-		return;
-	}
-
-	if (Array.isArray(value)) {
-		for (const entry of value) collectIds(entry, target);
-		return;
-	}
-
-	if (typeof value === 'number' && Number.isFinite(value)) {
-		target.add(String(value));
-	}
-}
-
-function extractIds(source: Record<string, unknown> | null): string[] {
-	const ids = new Set<string>();
-	if (!source) return [];
-
-	for (const key of ['ids', 'ids[]', 'id', 'brandIds[]']) {
-		collectIds(source[key], ids);
-	}
-
-	return [...ids];
-}
-
-type BrandPayloadResult = {
-	payload: BrandWritePayload | null;
-	error: string | null;
-};
-
-function parseBrandPayload(source: Record<string, unknown> | null): BrandPayloadResult {
-	const rawName = readField(source, 'name');
-	const name = typeof rawName === 'string' ? rawName.trim() : '';
-
-	if (name.length < BRAND_NAME_MIN_LENGTH || name.length > BRAND_NAME_MAX_LENGTH) {
-		return { payload: null, error: BRAND_NAME_ERROR };
-	}
-
-	const rawSlug = readField(source, 'slug');
-	const cleanSlug = typeof rawSlug === 'string' ? rawSlug.trim() : '';
-
-	return {
-		payload: {
-			name,
-			...(cleanSlug ? { slug: cleanSlug } : {})
-		},
-		error: null
-	};
-}
-
-async function resolveSource(request: Request): Promise<Record<string, unknown> | null> {
-	const contentType = request.headers.get('content-type') ?? '';
-
-	if (
-		contentType.includes('multipart/form-data') ||
-		contentType.includes('application/x-www-form-urlencoded')
-	) {
-		const formData = await request.formData();
-		const parsedPayload = parseJson(formData.get('payload'));
-		const base = isRecord(parsedPayload) ? parsedPayload : null;
-		const entries: Record<string, unknown> = base ? { ...base } : {};
-
-		formData.forEach((value, key) => {
-			if (key === 'payload') return;
-			entries[key] = value;
-		});
-
-		return entries;
-	}
-
-	try {
-		const body: unknown = await request.json();
-		return isRecord(body) ? body : null;
-	} catch {
-		return null;
-	}
-}
+import {
+	BRAND_ID_ERROR,
+	BRAND_NAME_ERROR,
+	BRANDS_NO_SELECTION_MESSAGE,
+	extractIds,
+	parseBrandPayload,
+	readId,
+	resolveSource
+} from '#lib/server/validation/brand-form.ts';
 
 export const actions: Actions = {
 	create: async (event) => {
@@ -160,7 +44,7 @@ export const actions: Actions = {
 		const { payload, error } = parseBrandPayload(source);
 
 		if (!id) {
-			return fail(400, { action: 'update' as const, message: 'Brand ID is required.' });
+			return fail(400, { action: 'update' as const, message: BRAND_ID_ERROR });
 		}
 
 		if (!payload) {
@@ -184,7 +68,7 @@ export const actions: Actions = {
 		const id = readId(source);
 
 		if (!id) {
-			return fail(400, { action: 'delete' as const, message: 'Brand ID is required.' });
+			return fail(400, { action: 'delete' as const, message: BRAND_ID_ERROR });
 		}
 
 		try {
@@ -207,8 +91,8 @@ export const actions: Actions = {
 			return fail(400, {
 				action: 'deleteMany' as const,
 				deletedCount: 0,
-				errors: ['No brands selected.'],
-				message: 'No brands selected.'
+				errors: [BRANDS_NO_SELECTION_MESSAGE],
+				message: BRANDS_NO_SELECTION_MESSAGE
 			});
 		}
 
