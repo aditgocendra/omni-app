@@ -829,12 +829,12 @@
 				</Card.Root>
 			{:else}
 				{#each filteredModuleGroups as group (group.id)}
-					{@const groupPermIds = group.permissions.map((p) => p.id)}
-					{@const groupEnabledCount = groupPermIds.filter((id) =>
+					{const groupPermIds = $derived(group.permissions.map((p) => p.id))}
+					{const groupEnabledCount = $derived(groupPermIds.filter((id) =>
 						isGranted(id),
-					).length}
-					{@const isAllInGroupGranted =
-						groupEnabledCount === group.permissions.length}
+					).length)}
+					{const isAllInGroupGranted =
+						$derived(groupEnabledCount === group.permissions.length)}
 
 					<Card.Root class="border-border/70 shadow-2xs overflow-hidden">
 						<!-- Module Group Header -->
@@ -894,8 +894,8 @@
 								class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"
 							>
 								{#each group.permissions as perm (perm.id)}
-									{@const granted = isGranted(perm.id)}
-									{@const badgeInfo = getActionBadge(perm.action)}
+									{const granted = $derived(isGranted(perm.id))}
+									{const badgeInfo = $derived(getActionBadge(perm.action))}
 
 									<div
 										class={cn(

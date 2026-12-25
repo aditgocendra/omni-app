@@ -1445,21 +1445,21 @@
 									</p>
 								{:else}
 									{#each searchedProducts as prod}
-										{@const selectedVariantId =
-											selectedVariantByProduct[prod.id] ||
-											prod.variants[0]?.id}
-										{@const selectedVariant =
-											prod.variants.find(
+										{const selectedVariantId =
+											$derived(selectedVariantByProduct[prod.id] ||
+											prod.variants[0]?.id)}
+										{const selectedVariant =
+											$derived(prod.variants.find(
 												(v) =>
 													v.id === selectedVariantId,
-											) ?? prod.variants[0]}
-										{@const isAdded = selectedVariant
+											) ?? prod.variants[0])}
+										{const isAdded = $derived(selectedVariant
 											? createItems.some(
 													(it) =>
 														it.variantId ===
 														selectedVariant.id,
 												)
-											: false}
+											: false)}
 										<div
 											class="flex flex-col gap-2.5 p-3 text-xs hover:bg-muted/30 transition-colors"
 										>

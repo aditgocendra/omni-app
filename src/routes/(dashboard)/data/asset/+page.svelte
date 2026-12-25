@@ -423,7 +423,7 @@
 						</tr>
 					{:else}
 						{#each paginatedProducts as prod (prod.id)}
-							{@const isExpanded = expandedSkuIds.includes(prod.id)}
+							{const isExpanded = $derived(expandedSkuIds.includes(prod.id))}
 							<!-- Main Row -->
 							<tr class={cn("hover:bg-slate-50/70 dark:hover:bg-muted/40 transition-colors", isExpanded && "bg-slate-50/40 dark:bg-muted/20")}>
 								<!-- Checkbox -->

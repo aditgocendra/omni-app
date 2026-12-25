@@ -185,7 +185,7 @@
 				</Table.Header>
 				<Table.Body>
 					{#each filteredItems as item (item.variantId)}
-						{@const difference = differenceOf(item)}
+						{const difference = $derived(differenceOf(item))}
 						<Table.Row class="border-b border-border/50 hover:bg-muted/30">
 							<Table.Cell class="px-4 py-3">
 								<div class="flex items-center gap-2.5">

@@ -1185,7 +1185,7 @@
 							</Table.Row>
 						{:else}
 							{#each paginatedOrders as order (order.id)}
-								{@const badge = getStatusBadge(order.status)}
+								{const badge = $derived(getStatusBadge(order.status))}
 								<Table.Row
 									class="hover:bg-slate-50/70 dark:hover:bg-muted/40 transition-colors"
 								>

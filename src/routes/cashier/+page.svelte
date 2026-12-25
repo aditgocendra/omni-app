@@ -580,8 +580,8 @@
 			{:else}
 				<div class="grid grid-cols-3 sm:grid-cols-4 xl:grid-cols-5 gap-3.5">
 					{#each catalogItems as product (product.variantId)}
-						{@const unavailable = isUnavailable(product)}
-						{@const imageUrl = product.imageUrl?.trim() ?? ""}
+						{const unavailable = $derived(isUnavailable(product))}
+						{const imageUrl = $derived(product.imageUrl?.trim() ?? "")}
 						<div
 							role="button"
 							tabindex={unavailable ? -1 : 0}

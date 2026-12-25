@@ -498,7 +498,7 @@
 	<!-- Marketplace Platforms Overview Cards -->
 	<div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
 		{#each PLATFORM_ORDER as platform}
-			{@const connectedCount = activeCountFor(platform)}
+			{const connectedCount = $derived(activeCountFor(platform))}
 			<div class="p-3.5 rounded-xl border border-border/80 bg-card flex flex-col justify-between space-y-2">
 				<div class="flex items-center justify-between">
 					<span class="font-bold text-xs text-foreground">{PLATFORM_LABELS[platform]}</span>
