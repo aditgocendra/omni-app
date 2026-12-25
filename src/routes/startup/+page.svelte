@@ -8,10 +8,9 @@
 	import { applyAction, deserialize } from "$app/forms";
 	import { extractUnknownErrorMessage } from "#lib/contracts/auth.ts";
 	import { t } from "$lib/i18n/index.js";
-	import { goto, invalidateAll } from "$app/navigation";
+	import { goto, refreshAll } from "$app/navigation";
 
 	// Icons
-	import GalleryVerticalEndIcon from "@lucide/svelte/icons/gallery-vertical-end";
 	import UserIcon from "@lucide/svelte/icons/user";
 	import MailIcon from "@lucide/svelte/icons/mail";
 	import PhoneIcon from "@lucide/svelte/icons/phone";
@@ -143,11 +142,11 @@
 						: true;
 
 				if (!autoLoggedIn) {
-					await invalidateAll();
+					await refreshAll();
 					await goto("/sign-in?initialized=true");
 				} else {
 					successMessage = t("auth.startup.successDesc");
-					await invalidateAll();
+					await refreshAll();
 					await goto("/");
 				}
 			} else if (result.type === "failure") {

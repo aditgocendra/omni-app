@@ -7,7 +7,7 @@
 	import { applyAction, deserialize } from "$app/forms";
 	import { extractUnknownErrorMessage } from "#lib/contracts/auth.ts";
 	import { t } from "$lib/i18n/index.js";
-	import { goto, invalidateAll } from "$app/navigation";
+	import { goto, refreshAll } from "$app/navigation";
 	import { page } from "$app/state";
 
 	// Icons
@@ -93,7 +93,7 @@
 
 			if (result.type === "success") {
 				successMessage = t("auth.signIn.successNotice");
-				await invalidateAll();
+				await refreshAll();
 				await goto("/");
 			} else if (result.type === "failure") {
 				errorMessage =
