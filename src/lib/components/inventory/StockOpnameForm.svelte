@@ -2,6 +2,7 @@
 	import { onMount } from "svelte";
 	import { applyAction, deserialize } from "$app/forms";
 	import { goto } from "$app/navigation";
+	import { page } from "$app/state";
 
 	import * as Button from "$lib/components/ui/button/index.js";
 	import * as Card from "$lib/components/ui/card/index.js";
@@ -18,13 +19,13 @@
 	import { t } from "$lib/i18n/index.js";
 	import { toDateInputValue } from "$lib/utils/format.js";
 	import { getMasterState } from "$lib/state/master.svelte.js";
-	import { authStore } from "$lib/stores/auth.svelte.js";
 	import {
 		StockOpnameFormState,
 		type StockOpnameValidationCode,
 	} from "$lib/state/stock-opname-form.svelte.js";
 	import { ApiClientError } from "#lib/api/http.ts";
 	import { fetchOpnameCandidates } from "#lib/api/stock-opname.ts";
+	import { getSessionUserDisplayName } from "#lib/contracts/auth.ts";
 	import {
 		OPNAME_FALLBACK_WAREHOUSES,
 		type OpnameRecorder,
@@ -381,10 +382,11 @@
 				return;
 			}
 
-			const currentUser = authStore.currentUser;
+			const currentUserName = getSessionUserDisplayName(page.data.user);
 			const matchedRecorder =
-				recorders.find((recorder) => recorder.name === currentUser?.name) ??
-				recorders[0];
+				recorders.find(
+					(recorder) => currentUserName && recorder.name === currentUserName,
+				) ?? recorders[0];
 			if (matchedRecorder) {
 				form.setRecorder(matchedRecorder.id, matchedRecorder.name);
 			}

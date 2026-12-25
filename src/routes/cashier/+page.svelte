@@ -11,6 +11,7 @@
 	import { applyAction, deserialize } from "$app/forms";
 	import type { PageProps } from "./$types";
 	import { ApiClientError } from "#lib/api/http.ts";
+	import { getSessionUserDisplayName } from "#lib/contracts/auth.ts";
 	import { fetchCashierCatalog } from "#lib/api/pos.ts";
 	import {
 		formatRupiah,
@@ -25,7 +26,6 @@
 		type PosSettingDto,
 	} from "#lib/contracts/pos.ts";
 	import { getMasterState } from "$lib/state/master.svelte.js";
-	import { authStore } from "$lib/stores/auth.svelte.js";
 
 	import StoreIcon from "@lucide/svelte/icons/store";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -89,7 +89,7 @@
 	});
 
 	const cashierName = $derived(
-		authStore.currentUser?.name ?? t("cashier.cashierFallback"),
+		getSessionUserDisplayName(data.user, t("cashier.cashierFallback")),
 	);
 	const taxPercentage = $derived(
 		Number(settings?.defaultTaxPercentage ?? 0) || 0,
