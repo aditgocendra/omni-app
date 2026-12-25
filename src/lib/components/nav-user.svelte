@@ -4,14 +4,11 @@
 	import * as Sidebar from "$lib/components/ui/sidebar/index.js";
 	import { useSidebar } from "$lib/components/ui/sidebar/index.js";
 	import BadgeCheckIcon from "@lucide/svelte/icons/badge-check";
-	import BellIcon from "@lucide/svelte/icons/bell";
 	import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
-	import CreditCardIcon from "@lucide/svelte/icons/credit-card";
 	import LogOutIcon from "@lucide/svelte/icons/log-out";
-	import SparklesIcon from "@lucide/svelte/icons/sparkles";
 	import { t } from "$lib/i18n/index.js";
 	import { page } from "$app/state";
-	import { goto, invalidateAll } from "$app/navigation";
+	import { goto, refreshAll } from "$app/navigation";
 	import {
 		getSessionUserDisplayName,
 		LEGACY_AUTH_STORAGE_KEYS,
@@ -109,7 +106,7 @@
 						} catch {
 							// abaikan
 						}
-						await invalidateAll();
+						await refreshAll();
 						await goto("/sign-in");
 					}}
 				>
