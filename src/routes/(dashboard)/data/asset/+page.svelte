@@ -365,7 +365,7 @@
 						<!-- Expand Toggle icon header -->
 						<th class="p-3 w-10 text-center"></th>
 						<!-- Product (Photo Product, Nama Produk, SKU) -->
-						<th class="p-3 min-w-[280px]">Product</th>
+						<th class="p-3 min-w-70">Product</th>
 						<!-- HPP Modal Satuan -->
 						<th class="p-3 text-right">HPP / Unit</th>
 						<!-- Qty (Sortable) -->
