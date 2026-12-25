@@ -9,7 +9,7 @@
 		getNodeName,
 		type CategoryNode,
 		type FlattenedCategory,
-	} from "$lib/data/nested-categories.js";
+	} from "$lib/mocks/nested-categories.js";
 	import { t, i18n } from "$lib/i18n/index.js";
 	import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
 	import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
@@ -382,15 +382,15 @@
 								class="flex-1 min-w-60 max-w-71.25 shrink-0 p-2 overflow-y-auto h-full flex flex-col space-y-0.5"
 							>
 								{#each col.items as item (item.id)}
-									{@const isSelected =
-										selectedPath[colIdx]?.id === item.id}
-									{@const hasChildren =
-										item.children &&
-										item.children.length > 0}
-									{@const itemName = getNodeName(
+									{const isSelected =
+										$derived(selectedPath[colIdx]?.id === item.id)}
+									{const hasChildren =
+										$derived(item.children &&
+										item.children.length > 0)}
+									{const itemName = $derived(getNodeName(
 										item,
 										i18n.locale,
-									)}
+									))}
 									<button
 										type="button"
 										onclick={() =>

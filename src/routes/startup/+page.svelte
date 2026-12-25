@@ -5,8 +5,8 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Checkbox } from "$lib/components/ui/checkbox/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { authStore } from "$lib/stores/auth.svelte.js";
-	import { extractUnknownErrorMessage } from "$lib/types/api.js";
+	import { applyAction, deserialize } from "$app/forms";
+	import { extractUnknownErrorMessage } from "#lib/contracts/auth.ts";
 	import { t } from "$lib/i18n/index.js";
 	import { goto, invalidateAll } from "$app/navigation";
 
@@ -51,6 +51,18 @@
 
 	function validateEmail(val: string): boolean {
 		return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim());
+	}
+
+	function readActionMessage(data: unknown): string {
+		if (
+			typeof data !== "object" ||
+			data === null ||
+			!("message" in data)
+		) {
+			return "";
+		}
+		const message = data.message;
+		return typeof message === "string" ? message : "";
 	}
 
 	async function handleSubmit(e: SubmitEvent) {
@@ -100,23 +112,50 @@
 		isLoading = true;
 
 		try {
-			const res = await authStore.registerSuperAdmin({
-				fullName: fullName.trim(),
-				username: username.trim(),
-				email: email.trim(),
-				phone: phone.trim(),
-				password,
+			const formData = new FormData();
+			formData.set("fullName", fullName.trim());
+			formData.set("username", username.trim());
+			formData.set("email", email.trim());
+			formData.set("phone", phone.trim());
+			formData.set("password", password);
+
+			const response = await fetch("?/register", {
+				method: "POST",
+				body: formData,
+				headers: {
+					accept: "application/json",
+					"x-sveltekit-action": "true",
+				},
 			});
 
+			const result = deserialize(await response.text());
+			await applyAction(result);
 			isLoading = false;
 
-			if (res.success) {
-				successMessage = t("auth.startup.successDesc");
-				await invalidateAll();
-				await goto("/");
+			if (result.type === "success") {
+				const data: unknown = result.data;
+				const autoLoggedIn =
+					typeof data === "object" &&
+					data !== null &&
+					"autoLoggedIn" in data &&
+					data.autoLoggedIn === false
+						? false
+						: true;
+
+				if (!autoLoggedIn) {
+					await invalidateAll();
+					await goto("/sign-in?initialized=true");
+				} else {
+					successMessage = t("auth.startup.successDesc");
+					await invalidateAll();
+					await goto("/");
+				}
+			} else if (result.type === "failure") {
+				errorMessage =
+					readActionMessage(result.data) ||
+					"An unexpected error occurred during initialization.";
 			} else {
 				errorMessage =
-					res.message ||
 					"An unexpected error occurred during initialization.";
 			}
 		} catch (err: unknown) {

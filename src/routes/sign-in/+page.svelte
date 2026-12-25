@@ -4,8 +4,8 @@
 	import { Input } from "$lib/components/ui/input/index.js";
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Separator } from "$lib/components/ui/separator/index.js";
-	import { authStore } from "$lib/stores/auth.svelte.js";
-	import { extractUnknownErrorMessage } from "$lib/types/api.js";
+	import { applyAction, deserialize } from "$app/forms";
+	import { extractUnknownErrorMessage } from "#lib/contracts/auth.ts";
 	import { t } from "$lib/i18n/index.js";
 	import { goto, invalidateAll } from "$app/navigation";
 	import { page } from "$app/state";
@@ -45,6 +45,18 @@
 		return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val.trim());
 	}
 
+	function readActionMessage(data: unknown): string {
+		if (
+			typeof data !== "object" ||
+			data === null ||
+			!("message" in data)
+		) {
+			return "";
+		}
+		const message = data.message;
+		return typeof message === "string" ? message : "";
+	}
+
 	async function handleSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		errorMessage = null;
@@ -62,16 +74,33 @@
 		isLoading = true;
 
 		try {
-			const res = await authStore.login(email, password);
+			const formData = new FormData();
+			formData.set("email", email);
+			formData.set("password", password);
+
+			const response = await fetch("?/login", {
+				method: "POST",
+				body: formData,
+				headers: {
+					accept: "application/json",
+					"x-sveltekit-action": "true",
+				},
+			});
+
+			const result = deserialize(await response.text());
+			await applyAction(result);
 			isLoading = false;
 
-			if (res.success) {
+			if (result.type === "success") {
 				successMessage = t("auth.signIn.successNotice");
 				await invalidateAll();
 				await goto("/");
-			} else {
+			} else if (result.type === "failure") {
 				errorMessage =
-					res.message || t("auth.signIn.invalidCredentials");
+					readActionMessage(result.data) ||
+					t("auth.signIn.invalidCredentials");
+			} else {
+				errorMessage = t("auth.signIn.invalidCredentials");
 			}
 		} catch (err: unknown) {
 			isLoading = false;

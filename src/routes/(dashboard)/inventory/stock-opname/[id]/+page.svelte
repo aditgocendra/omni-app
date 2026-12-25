@@ -1,6 +1,8 @@
 <script lang="ts">
-	import { goto } from "$app/navigation";
+	import { applyAction, deserialize } from "$app/forms";
+	import { goto, refreshAll } from "$app/navigation";
 	import { page } from "$app/state";
+
 
 	import * as Button from "$lib/components/ui/button/index.js";
 	import * as Card from "$lib/components/ui/card/index.js";
@@ -12,14 +14,9 @@
 	import { t } from "$lib/i18n/index.js";
 	import { cn } from "$lib/utils.js";
 	import { formatDateDisplay, formatDateTimeDisplay } from "$lib/utils/format.js";
-	import {
-		StockOpnameServiceError,
-		cancelOpname,
-		completeOpname,
-		deleteOpname,
-		getOpnameById,
-	} from "$lib/services/stock-opname.js";
-	import type { StockOpname, StockOpnameStatus } from "$lib/types/inventory.js";
+	import type { StockOpnameStatus } from "#lib/contracts/inventory.ts";
+
+	import type { PageProps } from "./$types";
 
 	import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
 	import CheckCircle2Icon from "@lucide/svelte/icons/check-circle-2";
@@ -35,9 +32,9 @@
 	import UserIcon from "@lucide/svelte/icons/user";
 	import FileTextIcon from "@lucide/svelte/icons/file-text";
 
-	let opname = $state<StockOpname | null>(null);
-	let isLoading = $state(true);
-	let loadError = $state<string | null>(null);
+	let { data, form }: PageProps = $props();
+
+	let opname = $derived(data.opname);
 	let actionError = $state<string | null>(null);
 	let isActionLoading = $state(false);
 
@@ -45,13 +42,14 @@
 	let isCancelOpen = $state(false);
 	let isDeleteOpen = $state(false);
 
-	const opnameId = $derived(page.params.id ?? "");
 	const savedState = $derived(page.url.searchParams.get("saved"));
+	const completedNotice = $derived(
+		savedState === "completed" || readSuccessAction(form) === "complete",
+	);
 
-	const isDraft = $derived(opname?.status === "DRAFT");
+	const isDraft = $derived(opname.status === "DRAFT");
 
 	const methodLabel = $derived.by(() => {
-		if (!opname) return "";
 		if (opname.method === "FULL_COUNT")
 			return t("warehouse.opname.form.methodFullCount");
 		if (opname.method === "CYCLE_COUNT")
@@ -73,40 +71,55 @@
 		return "bg-slate-500/10 text-slate-600 dark:text-slate-400";
 	}
 
-	async function load(id: string): Promise<void> {
-		isLoading = true;
-		loadError = null;
-		try {
-			opname = await getOpnameById(id);
-		} catch (error: unknown) {
-			loadError =
-				error instanceof StockOpnameServiceError
-					? error.message
-					: t("warehouse.opname.detailPage.loadError");
-			opname = null;
-		} finally {
-			isLoading = false;
-		}
+	function readSuccessAction(value: unknown): string | null {
+		if (typeof value !== "object" || value === null) return null;
+		if (!("ok" in value) || value.ok !== true) return null;
+		if (!("action" in value)) return null;
+		return typeof value.action === "string" ? value.action : null;
 	}
 
-	async function runAction(action: "complete" | "cancel" | "delete"): Promise<void> {
-		if (!opname) return;
+	function closeDialogs(): void {
+		isCompleteOpen = false;
+		isCancelOpen = false;
+		isDeleteOpen = false;
+	}
+
+	async function runAction(
+		action: "complete" | "cancel" | "delete",
+	): Promise<void> {
+		if (isActionLoading) return;
 		actionError = null;
 		isActionLoading = true;
 		try {
-			if (action === "complete") {
-				opname = await completeOpname(opname.id);
-			} else if (action === "cancel") {
-				opname = await cancelOpname(opname.id);
-			} else {
-				await deleteOpname(opname.id);
-				goto("/inventory/stock-opname");
+			const response = await fetch(`?/${action}`, {
+				method: "POST",
+				body: new FormData(),
+				headers: {
+					accept: "application/json",
+					"x-sveltekit-action": "true",
+				},
+			});
+			const result = deserialize(await response.text());
+			if (result.type === "failure") {
+				const message = result.data?.message;
+				actionError =
+					typeof message === "string"
+						? message
+						: t("warehouse.opname.detailPage.actionError");
+				return;
 			}
-		} catch (error: unknown) {
-			actionError =
-				error instanceof StockOpnameServiceError
-					? error.message
-					: t("warehouse.opname.detailPage.actionError");
+			if (result.type === "error") {
+				actionError = t("warehouse.opname.detailPage.actionError");
+				return;
+			}
+			closeDialogs();
+			await applyAction(result);
+			if (result.type === "success") {
+				await refreshAll();
+			}
+			
+		} catch {
+			actionError = t("warehouse.opname.detailPage.actionError");
 		} finally {
 			isActionLoading = false;
 		}
@@ -115,11 +128,6 @@
 	function printAudit(): void {
 		if (typeof window !== "undefined") window.print();
 	}
-
-	$effect(() => {
-		const id = page.params.id;
-		if (id) void load(id);
-	});
 </script>
 
 <svelte:head>
@@ -223,7 +231,7 @@
 			<CheckCircle2Icon class="size-4" />
 			{t("warehouse.opname.detailPage.draftSavedBanner")}
 		</div>
-	{:else if savedState === "completed"}
+	{:else if completedNotice}
 		<div class="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-400">
 			<CheckCircle2Icon class="size-4" />
 			{t("warehouse.opname.detailPage.completedBanner")}
@@ -237,29 +245,7 @@
 		</div>
 	{/if}
 
-	{#if isLoading}
-		<Card.Root class="flex items-center justify-center gap-2 border border-border/80 bg-card p-12 text-xs text-muted-foreground shadow-xs">
-			<LoaderCircleIcon class="size-4 animate-spin" />
-			{t("warehouse.opname.detailPage.loading")}
-		</Card.Root>
-	{:else if loadError || !opname}
-		<Card.Root class="flex flex-col items-center justify-center gap-3 border border-border/80 bg-card p-10 text-center shadow-xs">
-			<AlertCircleIcon class="size-8 text-destructive/70" />
-			<p class="text-sm font-medium text-foreground">
-				{loadError ?? t("warehouse.opname.detailPage.notFound")}
-			</p>
-			<Button.Root
-				variant="outline"
-				onclick={() => goto("/inventory/stock-opname")}
-				class="h-9 gap-1.5 rounded-lg text-xs"
-			>
-				<ArrowLeftIcon class="size-4" />
-				{t("warehouse.opname.detailPage.back")}
-			</Button.Root>
-		</Card.Root>
-	{:else}
-
-		<Card.Root class="border border-border/80 bg-card p-0 shadow-xs">
+	<Card.Root class="border border-border/80 bg-card p-0 shadow-xs">
 			<Card.Header class="border-b border-border/60 p-5">
 				<div class="flex flex-wrap items-center justify-between gap-2">
 					<div class="flex items-center gap-2">
@@ -380,7 +366,6 @@
 				</p>
 			</Card.Content>
 		</Card.Root>
-	{/if}
 </div>
 
 <ConfirmDialog

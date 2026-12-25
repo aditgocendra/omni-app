@@ -251,6 +251,8 @@ export interface EcommerceOrderRecord {
 	notes?: string;
 }
 
+export type EcommerceCopyDirection = "to-ecommerce" | "to-system";
+
 export interface EcommerceCopyItem {
 	id: string;
 	name: string;
@@ -261,6 +263,7 @@ export interface EcommerceCopyItem {
 	stock: number;
 	image: string;
 	status: "Product" | "Draft" | "Copied";
+	direction: EcommerceCopyDirection;
 	variantsCount: number;
 	updatedAt: string;
 }
@@ -296,7 +299,6 @@ export interface EcommerceSettingsConfig {
 
 export * from "./data-module.js";
 export * from "./role-access.js";
-export * from "./api.js";
 export * from "./inventory.js";
 
 

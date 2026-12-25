@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from "svelte";
 	import * as Card from "$lib/components/ui/card/index.js";
 	import * as Select from "$lib/components/ui/select/index.js";
 	import * as Button from "$lib/components/ui/button/index.js";
@@ -7,21 +6,20 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import { t } from "$lib/i18n/index.js";
-	import { formatTransactionId } from "$lib/data/pos.js";
+	import { formatTransactionId } from "$lib/utils/format.js";
 	import { getMasterState } from "$lib/state/master.svelte.js";
+	import { applyAction, deserialize } from "$app/forms";
 	import {
 		DEFAULT_POS_SETTING_FORM,
-		getPosSettings,
 		isValidTaxPercentage,
 		mapDtoToForm,
 		mapFormToPayload,
-		resetPosSettings,
-		updatePosSettings,
 		type PosDateToken,
+		type PosResetSchedule,
 		type PosSettingDto,
 		type PosSettingForm,
-		type PosResetSchedule,
-	} from "$lib/data/pos-setting.js";
+	} from "#lib/contracts/pos.ts";
+	import type { PageProps } from "./$types";
 
 	import CheckIcon from "@lucide/svelte/icons/check";
 	import XIcon from "@lucide/svelte/icons/x";
@@ -32,6 +30,8 @@
 	import CopyIcon from "@lucide/svelte/icons/copy";
 	import CheckCheckIcon from "@lucide/svelte/icons/check-check";
 
+	let { data }: PageProps = $props();
+
 	const master = getMasterState();
 
 	let form = $state<PosSettingForm>({ ...DEFAULT_POS_SETTING_FORM });
@@ -39,7 +39,7 @@
 		JSON.stringify(mapFormToPayload({ ...DEFAULT_POS_SETTING_FORM })),
 	);
 
-	let isLoading = $state(true);
+	const isLoading = false;
 	let isSaving = $state(false);
 	let isResetting = $state(false);
 	let isCopied = $state(false);
@@ -140,15 +140,72 @@
 			: null;
 	}
 
-	async function loadSettings() {
-		isLoading = true;
-		try {
-			applySettings(await getPosSettings());
-		} catch (err) {
-			showToast("error", resolveErrorMessage(err, t("pos.setting.loadFailed")));
-		} finally {
-			isLoading = false;
+	let lastHydratedSettings: PosSettingDto | null = null;
+	let lastLoadError: string | null = null;
+
+	$effect(() => {
+		const settings = data.settings;
+		if (settings !== null && settings !== lastHydratedSettings) {
+			lastHydratedSettings = settings;
+			applySettings(settings);
 		}
+	});
+
+	$effect(() => {
+		const loadError = data.loadError;
+		if (loadError !== null && loadError !== lastLoadError) {
+			lastLoadError = loadError;
+			showToast("error", loadError || t("pos.setting.loadFailed"));
+		}
+	});
+
+	type PosSettingSubmitResult = {
+		ok: boolean;
+		settings: PosSettingDto | null;
+		message: string | null;
+	};
+
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	}
+
+	async function submitPosSettingAction(
+		actionName: string,
+		formData: FormData,
+	): Promise<PosSettingSubmitResult> {
+		const response = await fetch(`?/${actionName}`, {
+			method: "POST",
+			headers: {
+				accept: "application/json",
+				"x-sveltekit-action": "true",
+			},
+			body: formData,
+		});
+
+		const result = deserialize(await response.text());
+		await applyAction(result);
+
+		if (result.type === "success") {
+			const record = isRecord(result.data) ? result.data : null;
+			const settingsRecord =
+				record && isRecord(record.settings) ? record.settings : null;
+			return {
+				ok: true,
+				settings: settingsRecord
+					? (settingsRecord as unknown as PosSettingDto)
+					: null,
+				message: null,
+			};
+		}
+
+		if (result.type === "failure") {
+			const record = isRecord(result.data) ? result.data : null;
+			const message =
+				record && typeof record.message === "string" ? record.message : null;
+			return { ok: false, settings: null, message };
+		}
+
+		return { ok: false, settings: null, message: null };
 	}
 
 	function handlePrefixInput(event: Event) {
@@ -166,7 +223,16 @@
 		if (!canSave) return;
 		isSaving = true;
 		try {
-			applySettings(await updatePosSettings(mapFormToPayload(form)));
+			const formData = new FormData();
+			formData.set("payload", JSON.stringify(mapFormToPayload(form)));
+			const result = await submitPosSettingAction("save", formData);
+			if (!result.ok) {
+				showToast("error", result.message || t("pos.setting.saveFailed"));
+				return;
+			}
+			if (result.settings) {
+				applySettings(result.settings);
+			}
 			showToast("success", t("pos.setting.saveSuccess"));
 		} catch (err) {
 			showToast("error", resolveErrorMessage(err, t("pos.setting.saveFailed")));
@@ -179,7 +245,14 @@
 		if (isSaving || isResetting) return;
 		isResetting = true;
 		try {
-			applySettings(await resetPosSettings());
+			const result = await submitPosSettingAction("reset", new FormData());
+			if (!result.ok) {
+				showToast("error", result.message || t("pos.setting.resetFailed"));
+				return;
+			}
+			if (result.settings) {
+				applySettings(result.settings);
+			}
 			showToast("success", t("pos.setting.resetSuccess"));
 		} catch (err) {
 			showToast("error", resolveErrorMessage(err, t("pos.setting.resetFailed")));
@@ -199,10 +272,6 @@
 			showToast("error", t("pos.setting.copyFailed"));
 		}
 	}
-
-	onMount(() => {
-		void loadSettings();
-	});
 </script>
 
 <svelte:head>

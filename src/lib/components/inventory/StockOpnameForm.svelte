@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount } from "svelte";
+	import { applyAction, deserialize } from "$app/forms";
 	import { goto } from "$app/navigation";
+	import { page } from "$app/state";
 
 	import * as Button from "$lib/components/ui/button/index.js";
 	import * as Card from "$lib/components/ui/card/index.js";
@@ -17,26 +19,21 @@
 	import { t } from "$lib/i18n/index.js";
 	import { toDateInputValue } from "$lib/utils/format.js";
 	import { getMasterState } from "$lib/state/master.svelte.js";
-	import { authStore } from "$lib/stores/auth.svelte.js";
 	import {
 		StockOpnameFormState,
 		type StockOpnameValidationCode,
 	} from "$lib/state/stock-opname-form.svelte.js";
+	import { ApiClientError } from "#lib/api/http.ts";
+	import { fetchOpnameCandidates } from "#lib/api/stock-opname.ts";
+	import { getSessionUserDisplayName } from "#lib/contracts/auth.ts";
 	import {
-		StockOpnameServiceError,
-		completeOpname,
-		createOpname,
-		getOpnameById,
-		getOpnameCandidates,
-		getOpnameFallbackWarehouses,
-		listOpnameRecorders,
-		updateOpname,
-	} from "$lib/data/stock-opname.js";
-	import type {
-		OpnameRecorder,
-		StockOpnameCandidate,
-		StockOpnameMethod,
-	} from "$lib/types/inventory.js";
+		OPNAME_FALLBACK_WAREHOUSES,
+		type OpnameRecorder,
+		type StockOpname,
+		type StockOpnameCandidate,
+		type StockOpnameCandidateQuery,
+		type StockOpnameMethod,
+	} from "#lib/contracts/inventory.ts";
 
 	import ArrowLeftIcon from "@lucide/svelte/icons/arrow-left";
 	import SaveIcon from "@lucide/svelte/icons/save";
@@ -54,20 +51,30 @@
 	interface Props {
 		mode: "create" | "edit";
 		opnameId?: string;
+		recorders?: OpnameRecorder[];
+		initialOpname?: StockOpname | null;
+		initialCandidates?: StockOpnameCandidate[];
+		initialLoadError?: string | null;
 	}
 
-	let { mode, opnameId }: Props = $props();
+	let {
+		mode,
+		opnameId,
+		recorders = [],
+		initialOpname = null,
+		initialCandidates = [],
+		initialLoadError = null,
+	}: Props = $props();
 
 	const form = new StockOpnameFormState();
 	const master = getMasterState();
-	const fallbackWarehouses = getOpnameFallbackWarehouses();
 
-	let recorders = $state<OpnameRecorder[]>([]);
 	let availableCandidates = $state<StockOpnameCandidate[]>([]);
 	let isLoading = $state(true);
 	let isCandidatesLoading = $state(false);
 	let loadError = $state<string | null>(null);
 	let submitError = $state<string | null>(null);
+	let savedDraftId = $state<string | null>(null);
 
 	let isAddDialogOpen = $state(false);
 	let addSearch = $state("");
@@ -77,6 +84,10 @@
 	let pendingWarehouseId = $state<string | null>(null);
 
 	const isEdit = $derived(mode === "edit");
+	const hasSavedDraft = $derived(mode === "create" && savedDraftId !== null);
+	const savedDraftHref = $derived(
+		savedDraftId ? `/inventory/stock-opname/${savedDraftId}/edit` : null,
+	);
 	const todayValue = toDateInputValue();
 
 	const warehouseOptions = $derived.by(() => {
@@ -88,7 +99,7 @@
 						name: warehouse.name,
 						code: warehouse.code,
 					}))
-				: fallbackWarehouses.map((warehouse) => ({
+				: OPNAME_FALLBACK_WAREHOUSES.map((warehouse) => ({
 						value: warehouse.id,
 						label: `${warehouse.name} (${warehouse.code})`,
 						name: warehouse.name,
@@ -177,21 +188,29 @@
 		return warehouseOptions.find((option) => option.value === id);
 	}
 
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	}
+
 	async function loadCandidates(replaceItems: boolean): Promise<void> {
 		if (!form.warehouseId) return;
 		isCandidatesLoading = true;
 		try {
-			const candidates = await getOpnameCandidates(form.warehouseId, {
-				categoryId: form.scopeCategoryId,
-				brandId: form.scopeBrandId,
-			});
+			const query: StockOpnameCandidateQuery = {};
+			if (form.scopeCategoryId && form.scopeCategoryId !== "all") {
+				query.categoryId = form.scopeCategoryId;
+			}
+			if (form.scopeBrandId && form.scopeBrandId !== "all") {
+				query.brandId = form.scopeBrandId;
+			}
+			const candidates = await fetchOpnameCandidates(form.warehouseId, query);
 			availableCandidates = candidates;
 			if (replaceItems || form.items.length === 0) {
 				form.setItemsFromCandidates(candidates);
 			}
 		} catch (error: unknown) {
 			submitError =
-				error instanceof StockOpnameServiceError
+				error instanceof ApiClientError
 					? error.message
 					: t("warehouse.opname.form.candidateLoadError");
 		} finally {
@@ -267,6 +286,12 @@
 
 	async function persist(completeAfterSave: boolean): Promise<void> {
 		submitError = null;
+
+		if (mode === "create" && savedDraftId) {
+			await goto(`/inventory/stock-opname/${savedDraftId}/edit`);
+			return;
+		}
+
 		const validation = form.validate(
 			completeAfterSave ? "complete" : "draft",
 		);
@@ -277,21 +302,44 @@
 
 		form.isSubmitting = true;
 		try {
-			let saved =
-				isEdit && opnameId
-					? await updateOpname(opnameId, form.toPayload())
-					: await createOpname(form.toPayload());
+			const formData = new FormData();
+			formData.set("payload", JSON.stringify(form.toPayload()));
+			formData.set("complete", completeAfterSave ? "true" : "false");
 
-			if (completeAfterSave) {
-				saved = await completeOpname(saved.id);
-				goto(`/inventory/stock-opname/${saved.id}?saved=completed`);
-				return;
+			const response = await fetch("?/save", {
+				method: "POST",
+				body: formData,
+				headers: {
+					accept: "application/json",
+					"x-sveltekit-action": "true",
+				},
+			});
+
+			const result = deserialize(await response.text());
+			await applyAction(result);
+
+			if (result.type === "failure") {
+				const record = isRecord(result.data) ? result.data : null;
+				submitError =
+					record &&
+					typeof record.message === "string" &&
+					record.message.trim().length > 0
+						? record.message
+						: t("warehouse.opname.form.submitError");
+
+				const savedId =
+					record &&
+					typeof record.savedId === "string" &&
+					record.savedId.length > 0
+						? record.savedId
+						: null;
+				if (savedId && mode === "create") {
+					savedDraftId = savedId;
+				}
 			}
-
-			goto(`/inventory/stock-opname/${saved.id}?saved=draft`);
 		} catch (error: unknown) {
 			submitError =
-				error instanceof StockOpnameServiceError
+				error instanceof ApiClientError
 					? error.message
 					: t("warehouse.opname.form.submitError");
 		} finally {
@@ -312,28 +360,33 @@
 	async function bootstrap(): Promise<void> {
 		isLoading = true;
 		loadError = null;
-		try {
-			recorders = await listOpnameRecorders();
 
+		if (initialLoadError) {
+			loadError = initialLoadError;
+			isLoading = false;
+			return;
+		}
+
+		try {
 			if (isEdit) {
-				if (!opnameId) {
+				if (!opnameId || !initialOpname) {
 					loadError = t("warehouse.opname.detailPage.notFound");
 					return;
 				}
-				const record = await getOpnameById(opnameId);
-				if (record.status !== "DRAFT") {
+				if (initialOpname.status !== "DRAFT") {
 					loadError = t("warehouse.opname.form.editDraftOnly");
 					return;
 				}
-				form.loadFromRecord(record);
-				availableCandidates = await getOpnameCandidates(record.warehouseId);
+				form.loadFromRecord(initialOpname);
+				availableCandidates = initialCandidates;
 				return;
 			}
 
-			const currentUser = authStore.currentUser;
+			const currentUserName = getSessionUserDisplayName(page.data.user);
 			const matchedRecorder =
-				recorders.find((recorder) => recorder.name === currentUser?.name) ??
-				recorders[0];
+				recorders.find(
+					(recorder) => currentUserName && recorder.name === currentUserName,
+				) ?? recorders[0];
 			if (matchedRecorder) {
 				form.setRecorder(matchedRecorder.id, matchedRecorder.name);
 			}
@@ -349,7 +402,7 @@
 			}
 		} catch (error: unknown) {
 			loadError =
-				error instanceof StockOpnameServiceError
+				error instanceof ApiClientError
 					? error.message
 					: t("warehouse.opname.form.loadError");
 		} finally {
@@ -400,7 +453,7 @@
 			<Button.Root
 				variant="outline"
 				onclick={() => void persist(false)}
-				disabled={!form.canSaveDraft || form.isSubmitting}
+				disabled={!form.canSaveDraft || form.isSubmitting || hasSavedDraft}
 				class="h-9.5 gap-1.5 rounded-lg border-border bg-white px-4 text-xs font-semibold text-foreground shadow-xs hover:bg-slate-50 dark:bg-card dark:hover:bg-muted"
 			>
 				{#if form.isSubmitting}
@@ -412,7 +465,7 @@
 			</Button.Root>
 			<Button.Root
 				onclick={handleCompleteClick}
-				disabled={!form.canComplete || form.isSubmitting}
+				disabled={!form.canComplete || form.isSubmitting || hasSavedDraft}
 				class="h-9.5 gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-white shadow-sm hover:bg-primary/90"
 			>
 				{#if form.isSubmitting}
@@ -444,10 +497,25 @@
 			</Button.Root>
 		</Card.Root>
 	{:else}
-		{#if submitError}
+		{#if submitError || hasSavedDraft}
 			<div class="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-xs text-destructive">
 				<AlertCircleIcon class="mt-0.5 size-4 shrink-0" />
-				<span>{submitError}</span>
+				<div class="space-y-1">
+					{#if submitError}
+						<p>{submitError}</p>
+					{/if}
+					{#if hasSavedDraft && savedDraftHref}
+						<p class="flex flex-wrap items-center gap-1">
+							<span>{t("warehouse.opname.statusDraft")}:</span>
+							<a
+								class="font-semibold underline underline-offset-2"
+								href={savedDraftHref}
+							>
+								{savedDraftHref}
+							</a>
+						</p>
+					{/if}
+				</div>
 			</div>
 		{/if}
 

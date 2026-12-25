@@ -5,7 +5,7 @@
 	import { Checkbox } from "$lib/components/ui/checkbox/index.js";
 	import { Input } from "$lib/components/ui/input/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { initialAssetProducts } from "$lib/data/performance-data.js";
+	import { initialAssetProducts } from "$lib/mocks/performance-data.js";
 	import type { AssetProductRecord } from "$lib/types/index.js";
 	import { t } from "$lib/i18n/index.js";
 	import { cn } from "$lib/utils.js";
@@ -365,7 +365,7 @@
 						<!-- Expand Toggle icon header -->
 						<th class="p-3 w-10 text-center"></th>
 						<!-- Product (Photo Product, Nama Produk, SKU) -->
-						<th class="p-3 min-w-[280px]">Product</th>
+						<th class="p-3 min-w-70">Product</th>
 						<!-- HPP Modal Satuan -->
 						<th class="p-3 text-right">HPP / Unit</th>
 						<!-- Qty (Sortable) -->
@@ -423,7 +423,7 @@
 						</tr>
 					{:else}
 						{#each paginatedProducts as prod (prod.id)}
-							{@const isExpanded = expandedSkuIds.includes(prod.id)}
+							{const isExpanded = $derived(expandedSkuIds.includes(prod.id))}
 							<!-- Main Row -->
 							<tr class={cn("hover:bg-slate-50/70 dark:hover:bg-muted/40 transition-colors", isExpanded && "bg-slate-50/40 dark:bg-muted/20")}>
 								<!-- Checkbox -->

@@ -10,14 +10,22 @@
 	import LogOutIcon from "@lucide/svelte/icons/log-out";
 	import SparklesIcon from "@lucide/svelte/icons/sparkles";
 	import { t } from "$lib/i18n/index.js";
-	import { authStore } from "$lib/stores/auth.svelte.js";
+	import { page } from "$app/state";
 	import { goto, invalidateAll } from "$app/navigation";
+	import {
+		getSessionUserDisplayName,
+		LEGACY_AUTH_STORAGE_KEYS,
+	} from "#lib/contracts/auth.ts";
 
 	let { user }: { user: { name: string; email: string; avatar: string } } =
 		$props();
 	const sidebar = useSidebar();
 
-	const activeUser = $derived(authStore.currentUser || user);
+	const activeUser = $derived({
+		name: getSessionUserDisplayName(page.data.user, user.name),
+		email: page.data.user?.email || user.email,
+		avatar: user.avatar,
+	});
 </script>
 
 <Sidebar.Menu>
@@ -88,7 +96,19 @@
 				<DropdownMenu.Item
 					class="gap-2 cursor-pointer text-destructive focus:text-destructive"
 					onSelect={async () => {
-						await authStore.logout();
+						if (typeof localStorage !== "undefined") {
+							for (const key of LEGACY_AUTH_STORAGE_KEYS) {
+								localStorage.removeItem(key);
+							}
+						}
+						try {
+							await fetch("/api/auth/logout", {
+								method: "POST",
+								headers: { accept: "application/json" },
+							});
+						} catch {
+							// abaikan
+						}
 						await invalidateAll();
 						await goto("/sign-in");
 					}}

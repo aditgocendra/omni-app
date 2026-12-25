@@ -8,7 +8,7 @@
 	import { Label } from "$lib/components/ui/label/index.js";
 	import { Switch } from "$lib/components/ui/switch/index.js";
 	import { Badge } from "$lib/components/ui/badge/index.js";
-	import { initialOperationalCosts } from "$lib/data/performance-data.js";
+	import { initialOperationalCosts } from "$lib/mocks/performance-data.js";
 	import type { OperationalCostItem, CostCategory } from "$lib/types/index.js";
 	import { t } from "$lib/i18n/index.js";
 	import { cn } from "$lib/utils.js";

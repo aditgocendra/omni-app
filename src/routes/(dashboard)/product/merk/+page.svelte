@@ -11,9 +11,10 @@
 		type DataTableColumn,
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
+	import { applyAction, deserialize } from "$app/forms";
 	import { invalidate } from "$app/navigation";
 	import { getMasterState } from "$lib/state/master.svelte.js";
-	import type { ProductMerkRecord } from "$lib/types/index.js";
+	import type { ProductMerkRecord } from "#lib/contracts/product.ts";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -88,6 +89,63 @@
 		setTimeout(() => {
 			if (toastMessage === msg) toastMessage = null;
 		}, 3500);
+	}
+
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	}
+
+	function getErrorMessage(err: unknown, fallback: string): string {
+		if (err instanceof Error && err.message) return err.message;
+		if (typeof err === "string" && err.trim().length > 0) return err;
+		return fallback;
+	}
+
+	type BrandActionOutcome = {
+		ok: boolean;
+		message: string | null;
+		deletedCount: number;
+		errors: string[];
+	};
+
+	async function submitBrandAction(
+		actionName: string,
+		formData: FormData,
+	): Promise<BrandActionOutcome> {
+		const res = await fetch(`?/${actionName}`, {
+			method: "POST",
+			headers: { accept: "application/json", "x-sveltekit-action": "true" },
+			body: formData,
+		});
+
+		const result = deserialize(await res.text());
+		const dataRecord =
+			result.type === "success" || result.type === "failure"
+				? isRecord(result.data)
+					? result.data
+					: null
+				: null;
+
+		const rawMessage: unknown = dataRecord ? dataRecord.message : null;
+		const rawDeletedCount: unknown = dataRecord ? dataRecord.deletedCount : null;
+		const rawErrors: unknown = dataRecord ? dataRecord.errors : null;
+
+		const errors: string[] = [];
+		if (Array.isArray(rawErrors)) {
+			const errorList: unknown[] = rawErrors;
+			for (const entry of errorList) {
+				if (typeof entry === "string" && entry.length > 0) errors.push(entry);
+			}
+		}
+
+		await applyAction(result);
+
+		return {
+			ok: result.type === "success",
+			message: typeof rawMessage === "string" && rawMessage.length > 0 ? rawMessage : null,
+			deletedCount: typeof rawDeletedCount === "number" ? rawDeletedCount : 0,
+			errors,
+		};
 	}
 
 	$effect(() => {
@@ -179,19 +237,15 @@
 
 		isSubmitting = true;
 		try {
-			if (modalMode === "create") {
-				const res = await fetch("/api/v1/products/taxonomy/brands", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						name: cleanName,
-						slug: cleanSlug || undefined,
-					}),
-				});
+			const formData = new FormData();
+			formData.set("name", cleanName);
+			formData.set("slug", cleanSlug);
 
-				const json = await res.json();
-				if (!res.ok) {
-					throw new Error(json.message || "Failed to create brand");
+			if (modalMode === "create") {
+				const outcome = await submitBrandAction("create", formData);
+				if (!outcome.ok) {
+					showToast(outcome.message || "Failed to create brand", "error");
+					return;
 				}
 
 				showToast(t("product.merk.merkCreated", { name: cleanName }));
@@ -200,27 +254,26 @@
 			} else {
 				if (!selectedMerk) return;
 
-				const res = await fetch(`/api/v1/products/taxonomy/brands/${selectedMerk.id}`, {
-					method: "PUT",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						name: cleanName,
-						slug: cleanSlug || undefined,
-					}),
-				});
-
-				const json = await res.json();
-				if (!res.ok) {
-					throw new Error(json.message || "Failed to update brand");
+				formData.set("id", String(selectedMerk.id));
+				const outcome = await submitBrandAction("update", formData);
+				if (!outcome.ok) {
+					showToast(outcome.message || "Failed to update brand", "error");
+					return;
 				}
 
 				showToast(t("product.merk.merkUpdated", { name: cleanName }));
 				isFormModalOpen = false;
 				await invalidate("app:master-data");
 			}
-		} catch (err: any) {
+		} catch (err: unknown) {
 			console.error("Brand save error:", err);
-			showToast(err.message || "Operation failed", "error");
+			showToast(
+				getErrorMessage(
+					err,
+					modalMode === "create" ? "Failed to create brand" : "Failed to update brand",
+				),
+				"error",
+			);
 		} finally {
 			isSubmitting = false;
 		}
@@ -234,24 +287,28 @@
 	async function handleConfirmDelete() {
 		if (!merkToDelete) return;
 		const deletedName = merkToDelete.name || merkToDelete.merk;
+		const targetId = merkToDelete.id;
 
+		isSubmitting = true;
 		try {
-			const res = await fetch(`/api/v1/products/taxonomy/brands/${merkToDelete.id}`, {
-				method: "DELETE",
-			});
+			const formData = new FormData();
+			formData.set("id", String(targetId));
 
-			const json = await res.json();
-			if (!res.ok) {
-				throw new Error(json.message || "Failed to delete brand");
+			const outcome = await submitBrandAction("delete", formData);
+			if (!outcome.ok) {
+				showToast(outcome.message || "Cannot delete brand", "error");
+				return;
 			}
 
 			showToast(t("product.merk.merkDeleted", { name: deletedName }));
 			isDeleteModalOpen = false;
 			merkToDelete = null;
 			await invalidate("app:master-data");
-		} catch (err: any) {
+		} catch (err: unknown) {
 			console.error("Delete brand error:", err);
-			showToast(err.message || "Cannot delete brand", "error");
+			showToast(getErrorMessage(err, "Cannot delete brand"), "error");
+		} finally {
+			isSubmitting = false;
 		}
 	}
 
@@ -263,34 +320,34 @@
 
 	async function handleConfirmBulkDelete() {
 		const targetIds = [...selectedIds];
-		let successCount = 0;
-		let failedMessages: string[] = [];
+		if (targetIds.length === 0) return;
 
-		for (const id of targetIds) {
-			try {
-				const res = await fetch(`/api/v1/products/taxonomy/brands/${id}`, {
-					method: "DELETE",
-				});
-				if (res.ok) {
-					successCount++;
-				} else {
-					const json = await res.json();
-					failedMessages.push(json.message || `ID ${id} failed`);
-				}
-			} catch (e: any) {
-				failedMessages.push(e.message || `ID ${id} error`);
-			}
+		isSubmitting = true;
+		let outcome: BrandActionOutcome | null = null;
+
+		try {
+			const formData = new FormData();
+			formData.set("ids", JSON.stringify([...targetIds]));
+			outcome = await submitBrandAction("deleteMany", formData);
+		} catch (err: unknown) {
+			console.error("Bulk delete brand error:", err);
+			showToast(getErrorMessage(err, "Cannot delete brand"), "error");
+		} finally {
+			selectedIds = [];
+			isBulkDeleteModalOpen = false;
+			isSubmitting = false;
+			await invalidate("app:master-data");
 		}
 
-		selectedIds = [];
-		isBulkDeleteModalOpen = false;
-		await invalidate("app:master-data");
+		if (!outcome) return;
 
-		if (successCount > 0) {
-			showToast(t("product.merk.bulkMerksDeleted", { count: successCount }));
+		if (outcome.deletedCount > 0) {
+			showToast(t("product.merk.bulkMerksDeleted", { count: outcome.deletedCount }));
 		}
-		if (failedMessages.length > 0) {
-			showToast(`Some brands could not be deleted: ${failedMessages[0]}`, "error");
+		if (outcome.errors.length > 0) {
+			showToast(`Some brands could not be deleted: ${outcome.errors[0]}`, "error");
+		} else if (!outcome.ok && outcome.message) {
+			showToast(outcome.message, "error");
 		}
 	}
 </script>

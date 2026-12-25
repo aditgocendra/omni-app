@@ -117,7 +117,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 						event.cookies.set('access_token', newAccessToken, {
 							path: '/',
 							httpOnly: true,
-							sameSite: 'strict',
+							sameSite: 'lax',
 							secure: isProduction,
 							maxAge: 15 * 60 // 15 mins
 						});
@@ -125,7 +125,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 						event.cookies.set('refresh_token', newRefreshToken, {
 							path: '/',
 							httpOnly: true,
-							sameSite: 'strict',
+							sameSite: 'lax',
 							secure: isProduction,
 							maxAge: 7 * 24 * 60 * 60 // 7 days
 						});

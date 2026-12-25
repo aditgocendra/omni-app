@@ -12,10 +12,10 @@
 		type DataTableColumn,
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
+	import { applyAction, deserialize } from "$app/forms";
 	import { invalidate } from "$app/navigation";
 	import { getMasterState } from "$lib/state/master.svelte.js";
-	import type { ProductCategoryRecord } from "$lib/types/index.js";
-	import type { CategoryNode } from "$lib/data/nested-categories.js";
+	import type { CategoryNode, ProductCategoryRecord } from "#lib/contracts/product.ts";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -99,6 +99,64 @@
 		}, 3500);
 	}
 
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return typeof value === "object" && value !== null && !Array.isArray(value);
+	}
+
+	function getErrorMessage(err: unknown): string {
+		if (err instanceof Error && err.message) return err.message;
+		if (typeof err === "string" && err) return err;
+		return "";
+	}
+
+	type CategoryActionOutcome = {
+		ok: boolean;
+		message: string | null;
+		deletedCount: number;
+		errors: string[];
+	};
+
+	async function submitCategoryAction(
+		actionName: string,
+		formData: FormData,
+	): Promise<CategoryActionOutcome> {
+		const res = await fetch(`?/${actionName}`, {
+			method: "POST",
+			headers: {
+				accept: "application/json",
+				"x-sveltekit-action": "true",
+			},
+			body: formData,
+		});
+
+		const result = deserialize(await res.text());
+		await applyAction(result);
+
+		const rawData: unknown =
+			result.type === "success" || result.type === "failure" ? result.data : null;
+		const record = isRecord(rawData) ? rawData : null;
+
+		const rawMessage = record ? record.message : null;
+		const message = typeof rawMessage === "string" ? rawMessage : null;
+
+		const rawDeletedCount = record ? record.deletedCount : null;
+		const deletedCount =
+			typeof rawDeletedCount === "number" && Number.isFinite(rawDeletedCount)
+				? rawDeletedCount
+				: 0;
+
+		const rawErrorsField = record ? record.errors : null;
+		const rawErrors: unknown[] = Array.isArray(rawErrorsField) ? rawErrorsField : [];
+		const errors = rawErrors.filter((item): item is string => typeof item === "string");
+
+		return {
+			ok: result.type === "success",
+			message,
+			deletedCount,
+			errors,
+		};
+	}
+
 	$effect(() => {
 		searchQuery;
 		currentPage = 1;
@@ -130,6 +188,7 @@
 		for (const c of eligible) {
 			nodeMap.set(c.id, {
 				id: c.id,
+				parentId: c.parentId ?? null,
 				name: c.name,
 				children: [],
 			});
@@ -139,7 +198,7 @@
 		for (const c of eligible) {
 			const node = nodeMap.get(c.id)!;
 			if (c.parentId && nodeMap.has(c.parentId)) {
-				nodeMap.get(c.parentId)!.children!.push(node);
+				nodeMap.get(c.parentId)!.children.push(node);
 			} else {
 				roots.push(node);
 			}
@@ -246,19 +305,14 @@
 		isSubmitting = true;
 		try {
 			if (modalMode === "create") {
-				const res = await fetch("/api/v1/products/taxonomy/categories", {
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						code: cleanCode,
-						name: cleanName,
-						parentId: formParentId || null,
-					}),
-				});
+				const formData = new FormData();
+				formData.set("code", cleanCode);
+				formData.set("name", cleanName);
+				formData.set("parentId", formParentId ?? "");
 
-				const json = await res.json();
-				if (!res.ok) {
-					throw new Error(json.message || "Failed to create category");
+				const outcome = await submitCategoryAction("create", formData);
+				if (!outcome.ok) {
+					throw new Error(outcome.message || "Failed to create category");
 				}
 
 				showToast(t("product.categories.categoryCreated", { name: cleanName, code: cleanCode }));
@@ -267,27 +321,23 @@
 			} else {
 				if (!selectedCategory) return;
 
-				const res = await fetch(`/api/v1/products/taxonomy/categories/${selectedCategory.id}`, {
-					method: "PUT",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						name: cleanName,
-						parentId: formParentId || null,
-					}),
-				});
+				const formData = new FormData();
+				formData.set("id", selectedCategory.id);
+				formData.set("name", cleanName);
+				formData.set("parentId", formParentId ?? "");
 
-				const json = await res.json();
-				if (!res.ok) {
-					throw new Error(json.message || "Failed to update category");
+				const outcome = await submitCategoryAction("update", formData);
+				if (!outcome.ok) {
+					throw new Error(outcome.message || "Failed to update category");
 				}
 
 				showToast(t("product.categories.categoryUpdated", { name: cleanName }));
 				isFormModalOpen = false;
 				await invalidate("app:master-data");
 			}
-		} catch (err: any) {
+		} catch (err: unknown) {
 			console.error("Category save error:", err);
-			showToast(err.message || "Operation failed", "error");
+			showToast(getErrorMessage(err) || "Operation failed", "error");
 		} finally {
 			isSubmitting = false;
 		}
@@ -303,22 +353,21 @@
 		const deletedName = categoryToDelete.name;
 
 		try {
-			const res = await fetch(`/api/v1/products/taxonomy/categories/${categoryToDelete.id}`, {
-				method: "DELETE",
-			});
+			const formData = new FormData();
+			formData.set("id", categoryToDelete.id);
 
-			const json = await res.json();
-			if (!res.ok) {
-				throw new Error(json.message || "Failed to delete category");
+			const outcome = await submitCategoryAction("delete", formData);
+			if (!outcome.ok) {
+				throw new Error(outcome.message || "Failed to delete category");
 			}
 
 			showToast(t("product.categories.categoryDeleted", { name: deletedName }));
 			isDeleteModalOpen = false;
 			categoryToDelete = null;
 			await invalidate("app:master-data");
-		} catch (err: any) {
+		} catch (err: unknown) {
 			console.error("Delete category error:", err);
-			showToast(err.message || "Cannot delete category", "error");
+			showToast(getErrorMessage(err) || "Cannot delete category", "error");
 		}
 	}
 
@@ -329,29 +378,29 @@
 	}
 
 	async function handleConfirmBulkDelete() {
-		const targetIds = [...selectedIds];
+		const targetIds = selectedIds.map((id) => String(id));
 		let successCount = 0;
 		let failedMessages: string[] = [];
 
-		for (const id of targetIds) {
-			try {
-				const res = await fetch(`/api/v1/products/taxonomy/categories/${id}`, {
-					method: "DELETE",
-				});
-				if (res.ok) {
-					successCount++;
-				} else {
-					const json = await res.json();
-					failedMessages.push(json.message || `ID ${id} failed`);
-				}
-			} catch (e: any) {
-				failedMessages.push(e.message || `ID ${id} error`);
-			}
-		}
+		try {
+			const formData = new FormData();
+			formData.set("ids", JSON.stringify(targetIds));
 
-		selectedIds = [];
-		isBulkDeleteModalOpen = false;
-		await invalidate("app:master-data");
+			const outcome = await submitCategoryAction("deleteMany", formData);
+			successCount = outcome.deletedCount;
+			failedMessages = outcome.errors;
+
+			if (!outcome.ok && failedMessages.length === 0) {
+				failedMessages = [outcome.message || "Failed to delete categories"];
+			}
+		} catch (err: unknown) {
+			console.error("Bulk delete categories error:", err);
+			failedMessages = [getErrorMessage(err) || "Failed to delete categories"];
+		} finally {
+			selectedIds = [];
+			isBulkDeleteModalOpen = false;
+			await invalidate("app:master-data");
+		}
 
 		if (successCount > 0) {
 			showToast(t("product.categories.bulkCategoriesDeleted", { count: successCount }));

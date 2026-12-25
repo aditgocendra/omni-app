@@ -427,7 +427,7 @@
 									class="flex flex-col items-center justify-center gap-2"
 								>
 									{#if emptyIcon}
-										{@const Icon = emptyIcon}
+										{const Icon = $derived(emptyIcon)}
 										<Icon
 											class="size-8 text-muted-foreground/40"
 										/>
@@ -439,10 +439,10 @@
 					</Table.Row>
 				{:else}
 					{#each paginatedData as item, rowIndex (getItemKey(item, rowIndex))}
-						{@const itemKey = getItemKey(item, rowIndex)}
-						{@const isSelected =
-							selectable && selectedIds.includes(itemKey)}
-						{@const isExpanded = expandedIds.includes(itemKey)}
+						{const itemKey = $derived(getItemKey(item, rowIndex))}
+						{const isSelected =
+							$derived(selectable && selectedIds.includes(itemKey))}
+						{const isExpanded = $derived(expandedIds.includes(itemKey))}
 						<Table.Row
 							class={cn(
 								"border-b border-border/50 hover:bg-muted/40 transition-colors",
@@ -563,7 +563,7 @@
 					</div>
 				{/if}
 
-				{#if showPageSize && totalItems > 0}
+				{#if showPageSize}
 					<div class="flex items-center gap-1.5 ms-2">
 						<span
 							class="hidden md:inline text-muted-foreground text-xs"

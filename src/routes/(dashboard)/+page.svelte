@@ -231,8 +231,8 @@
 				class="grid grid-cols-7 gap-2 sm:gap-4 items-end h-56 pt-6 pb-2"
 			>
 				{#each volumeData7d as point}
-					{@const total = point.offline + point.shopee + point.tiktok}
-					{@const max = 600}
+					{const total = $derived(point.offline + point.shopee + point.tiktok)}
+					{const max = $derived(600)}
 					<div
 						class="group flex flex-col items-center h-full justify-end gap-2"
 					>

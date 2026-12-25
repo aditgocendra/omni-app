@@ -15,19 +15,19 @@
 	} from "$lib/components/common/index.js";
 	import { t } from "$lib/i18n/index.js";
 	import { cn } from "$lib/utils.js";
-	import type { UserRecord, UserStatus } from "$lib/types/index.js";
-	import {
-		type BackendUser,
-		type RoleDetailData,
-		type UserListResponseData,
-		type CreateUserRequestPayload,
-		type UpdateUserRequestPayload,
-		type BackendUserStatus,
-		type ApiResponse,
-		isApiSuccess,
-		extractApiErrorMessage,
-		extractUnknownErrorMessage,
-	} from "$lib/types/api.js";
+	import type { PageProps } from "./$types";
+	import { applyAction, deserialize } from "$app/forms";
+	import { fetchUsers } from "#lib/api/user.ts";
+	import { ApiClientError } from "#lib/api/http.ts";
+	import type {
+		UserRecord,
+		UserStatus,
+		BackendUser,
+		BackendUserStatus,
+		CreateUserRequestPayload,
+		UpdateUserRequestPayload,
+	} from "#lib/contracts/user.ts";
+	import type { RoleOption } from "#lib/contracts/rbac.ts";
 
 	import PlusIcon from "@lucide/svelte/icons/plus";
 	import SearchIcon from "@lucide/svelte/icons/search";
@@ -44,18 +44,21 @@
 	import CopyIcon from "@lucide/svelte/icons/copy";
 	import RefreshCwIcon from "@lucide/svelte/icons/refresh-cw";
 
-	interface RoleOption {
-		id: string;
-		name: string;
-		key: string;
-	}
+	let { data }: PageProps = $props();
 
 	// State
 	let users = $state<UserRecord[]>([]);
 	let isLoadingUsers = $state(true);
 	let totalUsersCount = $state(0);
-	let roles = $state<RoleOption[]>([]);
-	let isRolesLoading = $state(false);
+	const roles = $derived<RoleOption[]>(data.roles ?? []);
+	let rolesLoadErrorWarned = false;
+
+	$effect(() => {
+		if (data.rolesLoadError && !rolesLoadErrorWarned) {
+			rolesLoadErrorWarned = true;
+			console.warn("Could not load backend roles:", data.rolesLoadError);
+		}
+	});
 
 	// Filter, Sort & Pagination states
 	let searchQuery = $state("");
@@ -129,7 +132,8 @@
 	}
 
 	function mapBackendUserToRecord(u: BackendUser): UserRecord {
-		const d = new Date(u.createdAt);
+		const d =
+			u.createdAt instanceof Date ? u.createdAt : new Date(u.createdAt);
 		const day = String(d.getDate()).padStart(2, "0");
 		const month = String(d.getMonth() + 1).padStart(2, "0");
 		const year = d.getFullYear();
@@ -149,84 +153,122 @@
 		};
 	}
 
-	// Fetch dynamic roles from backend
-	async function loadRoles() {
-		isRolesLoading = true;
-		try {
-			const res = await fetch("/api/v1/roles");
-			if (res.ok) {
-				const json = (await res
-					.json()
-					.catch(() => null)) as ApiResponse<RoleDetailData[]> | null;
-				if (json && isApiSuccess(json) && Array.isArray(json.data)) {
-					roles = json.data.map((r) => ({
-						id: r.id,
-						name: r.name,
-						key: r.key,
-					}));
-					if (roles.length > 0 && !formRole) {
-						formRole = roles[0].name;
-					}
-				}
-			}
-		} catch (err: unknown) {
-			console.warn(
-				"Could not load backend roles:",
-				extractUnknownErrorMessage(err),
-			);
-		} finally {
-			isRolesLoading = false;
+	function isRecord(value: unknown): value is Record<string, unknown> {
+		return (
+			typeof value === "object" &&
+			value !== null &&
+			!Array.isArray(value)
+		);
+	}
+
+	function getErrorMessage(err: unknown, fallback: string): string {
+		if (err instanceof ApiClientError && err.message.trim().length > 0) {
+			return err.message;
 		}
+		if (err instanceof Error && err.message.trim().length > 0) {
+			return err.message;
+		}
+		if (typeof err === "string" && err.trim().length > 0) {
+			return err;
+		}
+		return fallback;
+	}
+
+	function getActionErrorMessage(
+		data: Record<string, unknown>,
+		fallback: string,
+	): string {
+		const message = data.message;
+		if (typeof message === "string" && message.trim().length > 0) {
+			return message;
+		}
+		const error = data.error;
+		if (typeof error === "string" && error.trim().length > 0) {
+			return error;
+		}
+		return fallback;
+	}
+
+	function getActionSuccessMessage(
+		data: Record<string, unknown>,
+		fallback: string,
+	): string {
+		const message = data.message;
+		if (typeof message === "string" && message.trim().length > 0) {
+			return message;
+		}
+		return fallback;
+	}
+
+	type SubmitUserActionResult = {
+		ok: boolean;
+		data: Record<string, unknown>;
+	};
+
+	async function submitUserAction(
+		actionName: string,
+		formData: FormData,
+	): Promise<SubmitUserActionResult> {
+		const res = await fetch(`?/${actionName}`, {
+			method: "POST",
+			headers: {
+				accept: "application/json",
+				"x-sveltekit-action": "true",
+			},
+			body: formData,
+		});
+
+		const result = deserialize(await res.text());
+		await applyAction(result);
+
+		const rawData: unknown =
+			result.type === "success" || result.type === "failure"
+				? result.data
+				: null;
+		const actionData: Record<string, unknown> = isRecord(rawData)
+			? rawData
+			: {};
+		const successFlag = actionData.success;
+
+		return {
+			ok:
+				result.type === "success" &&
+				(typeof successFlag !== "boolean" || successFlag),
+			data: actionData,
+		};
 	}
 
 	// Fetch user list from backend
 	async function loadUsers() {
 		isLoadingUsers = true;
 		try {
-			const params = new URLSearchParams();
-			params.set("page", currentPage.toString());
-			params.set("limit", pageSize.toString());
-			if (searchQuery.trim()) {
-				params.set("search", searchQuery.trim());
-			}
-			if (selectedRole !== "all") {
-				params.set("role", selectedRole);
-			}
-			if (sortKey === "name") {
-				params.set("sortBy", "fullName");
-				if (sortDirection !== "none") {
-					params.set("sortOrder", sortDirection);
-				}
-			} else if (sortKey === "createdAt") {
-				params.set("sortBy", "createdAt");
-				if (sortDirection !== "none") {
-					params.set("sortOrder", sortDirection);
-				}
-			}
+			const sortBy: "fullName" | "createdAt" | undefined =
+				sortKey === "name"
+					? "fullName"
+					: sortKey === "createdAt"
+						? "createdAt"
+						: undefined;
+			const sortDirectionValue = sortDirection;
+			const sortOrder: "asc" | "desc" | undefined =
+				sortBy && sortDirectionValue !== "none"
+					? sortDirectionValue
+					: undefined;
 
-			const res = await fetch(`/api/v1/users?${params.toString()}`);
-			if (res.ok) {
-				const json = (await res
-					.json()
-					.catch(
-						() => null,
-					)) as ApiResponse<UserListResponseData> | null;
-				if (json && isApiSuccess(json) && json.data) {
-					users = json.data.items.map(mapBackendUserToRecord);
-					totalUsersCount = json.data.pagination.total;
-					return;
-				}
-			}
-			const json = (await res.json().catch(() => null)) as unknown;
-			const errMsg = extractApiErrorMessage(
-				json,
-				"Gagal memuat daftar pengguna.",
-			);
-			console.warn("loadUsers warning:", errMsg);
+			const result = await fetchUsers({
+				page: currentPage,
+				limit: pageSize,
+				search: searchQuery.trim() || undefined,
+				role: selectedRole === "all" ? undefined : selectedRole,
+				sortBy,
+				sortOrder,
+			});
+
+			users = result.items.map(mapBackendUserToRecord);
+			totalUsersCount = result.pagination.total;
 		} catch (err: unknown) {
 			console.warn(
 				"Could not reach backend users API:",
-				extractUnknownErrorMessage(err),
+				getErrorMessage(err, "Gagal memuat daftar pengguna."),
 			);
 		} finally {
 			isLoadingUsers = false;
@@ -298,7 +340,6 @@
 	});
 
 	onMount(async () => {
-		loadRoles();
 		try {
 			await loadUsers();
 		} finally {
@@ -380,31 +421,31 @@
 			u.id === userId ? { ...u, status: nextUiStatus } : u,
 		);
 
-		try {
-			const res = await fetch(`/api/v1/users/${userId}/status`, {
-				method: "PATCH",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ status: targetStatus }),
-			});
-
-			const json = (await res
-				.json()
-				.catch(() => null)) as ApiResponse<BackendUser> | null;
-
-			if (!res.ok || !json || !isApiSuccess(json)) {
-				// Revert optimistic update
-				if (originalUser) {
-					users = users.map((u) =>
-						u.id === userId
-							? { ...u, status: originalUser.status }
-							: u,
-					);
-				}
-				const errMsg = extractApiErrorMessage(
-					json,
-					"Gagal mengubah status pengguna.",
+		const revertOptimisticUpdate = () => {
+			if (originalUser) {
+				users = users.map((u) =>
+					u.id === userId
+						? { ...u, status: originalUser.status }
+						: u,
 				);
-				showToast(errMsg);
+			}
+		};
+
+		try {
+			const formData = new FormData();
+			formData.append("id", userId);
+			formData.append("status", targetStatus);
+
+			const action = await submitUserAction("updateStatus", formData);
+
+			if (!action.ok) {
+				revertOptimisticUpdate();
+				showToast(
+					getActionErrorMessage(
+						action.data,
+						"Gagal mengubah status pengguna.",
+					),
+				);
 				return;
 			}
 
@@ -415,16 +456,13 @@
 				`${originalUser?.name ?? "User"} ${t("user.manage.statusChangedTo")} ${statusLabel}`,
 			);
 		} catch (err: unknown) {
-			if (originalUser) {
-				users = users.map((u) =>
-					u.id === userId ? { ...u, status: originalUser.status } : u,
-				);
-			}
-			const errMsg = extractUnknownErrorMessage(
-				err,
-				"Terjadi kesalahan saat mengubah status.",
+			revertOptimisticUpdate();
+			showToast(
+				getErrorMessage(
+					err,
+					"Terjadi kesalahan saat mengubah status.",
+				),
 			);
-			showToast(errMsg);
 		}
 	}
 
@@ -462,34 +500,31 @@
 				password: passwordToUse,
 			};
 
-			const res = await fetch("/api/v1/users", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(payload),
-			});
+			const formData = new FormData();
+			formData.append("payload", JSON.stringify(payload));
 
-			const json = (await res
-				.json()
-				.catch(() => null)) as ApiResponse<BackendUser> | null;
+			const action = await submitUserAction("create", formData);
 
-			if (!res.ok || !json || !isApiSuccess(json)) {
-				const errMsg = extractApiErrorMessage(
-					json,
-					"Gagal menambahkan pengguna.",
+			if (!action.ok) {
+				showToast(
+					getActionErrorMessage(
+						action.data,
+						"Gagal menambahkan pengguna.",
+					),
 				);
-				showToast(errMsg);
 				return;
 			}
 
 			isCreateModalOpen = false;
-			showToast(json.message || `${formName} berhasil ditambahkan.`);
+			showToast(`${formName} berhasil ditambahkan.`);
 			await loadUsers();
 		} catch (err: unknown) {
-			const errMsg = extractUnknownErrorMessage(
-				err,
-				"Terjadi kesalahan saat menambahkan pengguna.",
+			showToast(
+				getErrorMessage(
+					err,
+					"Terjadi kesalahan saat menambahkan pengguna.",
+				),
 			);
-			showToast(errMsg);
 		}
 	}
 
@@ -510,6 +545,8 @@
 			return;
 		}
 
+		const targetId = selectedUser.id;
+
 		try {
 			const payload: UpdateUserRequestPayload = {
 				fullName: formName.trim(),
@@ -519,34 +556,37 @@
 				phoneNumber: formPhone.trim() || undefined,
 			};
 
-			const res = await fetch(`/api/v1/users/${selectedUser.id}`, {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(payload),
-			});
+			const formData = new FormData();
+			formData.append("id", targetId);
+			formData.append("payload", JSON.stringify(payload));
 
-			const json = (await res
-				.json()
-				.catch(() => null)) as ApiResponse<BackendUser> | null;
+			const action = await submitUserAction("update", formData);
 
-			if (!res.ok || !json || !isApiSuccess(json)) {
-				const errMsg = extractApiErrorMessage(
-					json,
-					"Gagal memperbarui pengguna.",
+			if (!action.ok) {
+				showToast(
+					getActionErrorMessage(
+						action.data,
+						"Gagal memperbarui pengguna.",
+					),
 				);
-				showToast(errMsg);
 				return;
 			}
 
 			isEditModalOpen = false;
-			showToast(json.message || `Data ${formName} berhasil diperbarui.`);
+			showToast(
+				getActionSuccessMessage(
+					action.data,
+					`Data ${formName} berhasil diperbarui.`,
+				),
+			);
 			await loadUsers();
 		} catch (err: unknown) {
-			const errMsg = extractUnknownErrorMessage(
-				err,
-				"Terjadi kesalahan saat memperbarui pengguna.",
+			showToast(
+				getErrorMessage(
+					err,
+					"Terjadi kesalahan saat memperbarui pengguna.",
+				),
 			);
-			showToast(errMsg);
 		}
 	}
 
@@ -585,41 +625,39 @@
 			return;
 		}
 
+		const targetUser = selectedUser;
+
 		try {
-			const res = await fetch(
-				`/api/v1/users/${selectedUser.id}/reset-password`,
-				{
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({ password: newGeneratedPassword }),
-				},
-			);
+			const formData = new FormData();
+			formData.append("id", targetUser.id);
+			formData.append("password", newGeneratedPassword);
 
-			const json = (await res.json().catch(() => null)) as ApiResponse<{
-				success: boolean;
-				message: string;
-			}> | null;
+			const action = await submitUserAction("resetPassword", formData);
 
-			if (!res.ok || !json || !isApiSuccess(json)) {
-				const errMsg = extractApiErrorMessage(
-					json,
-					"Gagal mengatur ulang password.",
+			if (!action.ok) {
+				showToast(
+					getActionErrorMessage(
+						action.data,
+						"Gagal mengatur ulang password.",
+					),
 				);
-				showToast(errMsg);
 				return;
 			}
 
 			isResetPasswordModalOpen = false;
 			showToast(
-				json.message ||
-					`Password untuk ${selectedUser.name} berhasil diatur ulang.`,
+				getActionSuccessMessage(
+					action.data,
+					`Password untuk ${targetUser.name} berhasil diatur ulang.`,
+				),
 			);
 		} catch (err: unknown) {
-			const errMsg = extractUnknownErrorMessage(
-				err,
-				"Terjadi kesalahan saat mengatur ulang password.",
+			showToast(
+				getErrorMessage(
+					err,
+					"Terjadi kesalahan saat mengatur ulang password.",
+				),
 			);
-			showToast(errMsg);
 		}
 	}
 
@@ -634,21 +672,18 @@
 		const targetName = userToDelete.name;
 
 		try {
-			const res = await fetch(`/api/v1/users/${targetId}`, {
-				method: "DELETE",
-			});
+			const formData = new FormData();
+			formData.append("id", targetId);
 
-			const json = (await res.json().catch(() => null)) as ApiResponse<{
-				success: boolean;
-				message: string;
-			}> | null;
+			const action = await submitUserAction("delete", formData);
 
-			if (!res.ok || !json || !isApiSuccess(json)) {
-				const errMsg = extractApiErrorMessage(
-					json,
-					"Gagal menghapus pengguna.",
+			if (!action.ok) {
+				showToast(
+					getActionErrorMessage(
+						action.data,
+						"Gagal menghapus pengguna.",
+					),
 				);
-				showToast(errMsg);
 				return;
 			}
 
@@ -657,15 +692,16 @@
 			isDeleteModalOpen = false;
 			userToDelete = null;
 			showToast(
-				json.message || `Pengguna ${targetName} berhasil dihapus.`,
+				getActionSuccessMessage(
+					action.data,
+					`Pengguna ${targetName} berhasil dihapus.`,
+				),
 			);
 			await loadUsers();
 		} catch (err: unknown) {
-			const errMsg = extractUnknownErrorMessage(
-				err,
-				"Terjadi kesalahan saat menghapus pengguna.",
+			showToast(
+				getErrorMessage(err, "Terjadi kesalahan saat menghapus pengguna."),
 			);
-			showToast(errMsg);
 		}
 	}
 
@@ -680,36 +716,35 @@
 		const count = selectedIds.length;
 
 		try {
-			const res = await fetch("/api/v1/users/bulk-delete", {
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ ids: selectedIds.map(String) }),
-			});
+			const formData = new FormData();
+			formData.append("ids", JSON.stringify(selectedIds.map(String)));
 
-			const json = (await res.json().catch(() => null)) as ApiResponse<{
-				deletedCount: number;
-			}> | null;
+			const action = await submitUserAction("bulkDelete", formData);
 
-			if (!res.ok || !json || !isApiSuccess(json)) {
-				const errMsg = extractApiErrorMessage(
-					json,
-					"Gagal menghapus pengguna terpilih.",
+			if (!action.ok) {
+				showToast(
+					getActionErrorMessage(
+						action.data,
+						"Gagal menghapus pengguna terpilih.",
+					),
 				);
-				showToast(errMsg);
 				return;
 			}
 
-			const deletedCount = json.data?.deletedCount ?? count;
+			const rawDeletedCount = action.data.deletedCount;
+			const deletedCount =
+				typeof rawDeletedCount === "number" ? rawDeletedCount : count;
 			selectedIds = [];
 			isBulkDeleteModalOpen = false;
 			showToast(`${deletedCount} pengguna berhasil dihapus.`);
 			await loadUsers();
 		} catch (err: unknown) {
-			const errMsg = extractUnknownErrorMessage(
-				err,
-				"Terjadi kesalahan saat menghapus pengguna terpilih.",
+			showToast(
+				getErrorMessage(
+					err,
+					"Terjadi kesalahan saat menghapus pengguna terpilih.",
+				),
 			);
-			showToast(errMsg);
 		}
 	}
 </script>
