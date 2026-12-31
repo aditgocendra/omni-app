@@ -48,18 +48,60 @@
 		type ImageValidationErrorCode,
 	} from "$lib/utils/image-upload.js";
 
+	interface MarketplaceDraftData {
+		id: string;
+		title?: string;
+		sku?: string;
+		description?: string;
+		price?: number;
+		stock?: number;
+		weightGram?: number;
+		categoryId?: string | null;
+		brandId?: string | null;
+		warehouseId?: string | null;
+		images?: Array<{
+			id?: string;
+			url: string;
+			key?: string;
+			altText?: string;
+			isPrimary?: boolean;
+		}>;
+		variants?: Array<{
+			id?: string;
+			name?: string;
+			sku?: string;
+			price?: number;
+			costPrice?: number;
+			stock?: number;
+			weightGram?: number;
+			image?: string | null;
+		}>;
+	}
+
 	interface Props {
-		mode: "create" | "edit";
+		mode: "create" | "edit" | "uploadFromMarketplace";
 		productId?: string;
 		initialProduct?: BackendProductDetail | null;
 		initialLoadError?: string | null;
+		/** Khusus mode uploadFromMarketplace */
+		initialDraft?: MarketplaceDraftData | null;
+		draftStatus?: string;
+		onSaveDraft?: (payload: Record<string, unknown>) => Promise<{ ok: boolean; message?: string }>;
+		onPublishDraft?: (payload: Record<string, unknown>) => Promise<{ ok: boolean; message?: string }>;
+		backHref?: string;
 	}
+
 
 	let {
 		mode,
 		productId,
 		initialProduct = null,
 		initialLoadError = null,
+		initialDraft = null,
+		draftStatus = "",
+		onSaveDraft,
+		onPublishDraft,
+		backHref = "/product/manage",
 	}: Props = $props();
 
 	const isLoadingProduct = false;
@@ -439,6 +481,51 @@
 			);
 	});
 
+	let lastHydratedDraftId: string | null = null;
+
+	$effect(() => {
+		if (mode !== "uploadFromMarketplace" || !initialDraft || initialDraft.id === lastHydratedDraftId) {
+			return;
+		}
+		lastHydratedDraftId = initialDraft.id;
+
+		name = initialDraft.title ?? "";
+		sku = initialDraft.sku ?? "";
+		description = initialDraft.description ?? "";
+		selectedCategoryId = initialDraft.categoryId ?? null;
+		category = selectedCategoryId ? buildCategoryBreadcrumb(selectedCategoryId) : "";
+		merk = initialDraft.brandId ?? "";
+		warehouse = initialDraft.warehouseId ?? "";
+		price = initialDraft.price ?? 0;
+		initialStock = initialDraft.stock ?? 0;
+
+		const mappedImages: UploadedImage[] = (initialDraft.images ?? []).map((img, idx) => ({
+			id: img.id || `draft-img-${idx}`,
+			imageId: img.id,
+			key: img.key,
+			name: img.altText || `Image ${idx + 1}`,
+			size: 0,
+			url: img.url,
+			isPrimary: img.isPrimary ?? idx === 0,
+		}));
+		uploadedImages = mappedImages;
+		imageUrl = mappedImages.find((i) => i.isPrimary)?.url || mappedImages[0]?.url || "";
+
+		variants = (initialDraft.variants ?? []).map((v, idx) => ({
+			id: v.id || `draft-var-${idx}`,
+			name: v.name || `Variant ${idx + 1}`,
+			sku: v.sku || sku || `V${idx + 1}`,
+			skuSuffix: v.sku || `V${idx + 1}`,
+			stock: v.stock ?? initialStock,
+			price: v.price ?? price,
+			cost: v.costPrice ?? 0,
+			weight: v.weightGram ?? initialDraft.weightGram ?? 0,
+			image: v.image || undefined,
+			status: "active",
+		}));
+	});
+
+
 	async function initDropzone() {
 		if (
 			typeof window === "undefined" ||
@@ -758,6 +845,86 @@
 		});
 	});
 
+	function buildDraftPayload(): Record<string, unknown> {
+		const primaryImage =
+			uploadedImages.find((img) => img.isPrimary) || uploadedImages[0];
+		const thumb = primaryImage?.key || primaryImage?.url || imageUrl || null;
+		const images = uploadedImages
+			.map((img) => img.key || img.url)
+			.filter((value) => value.trim() !== "");
+		const draftVariants = variants.map((variant, index) => ({
+			externalVariantId:
+				variant.id.startsWith("draft-var-") ||
+				variant.id.startsWith("var-new-")
+					? null
+					: variant.id,
+			sku: variant.sku || null,
+			name: variant.name || `Variant ${index + 1}`,
+			price: variant.price ?? price ?? 0,
+			stock: variant.stock ?? 0,
+			weightGram: variant.weight ?? null,
+			imageUrl: variant.image || null,
+		}));
+		return {
+			title: name.trim(),
+			sku: sku.trim(),
+			description: description.trim(),
+			targetCategoryId: selectedCategoryId,
+			targetBrandId: merk || null,
+			targetWarehouseId: warehouse || null,
+			thumb,
+			images,
+			variants: draftVariants,
+		};
+	}
+
+	async function handleDraftAction(type: "save" | "publish") {
+		if (isSubmitting) return;
+		if (type === "publish") {
+			if (!name.trim() || !sku.trim()) {
+				showErrorDialog(t("product.create.nameSkuRequired"));
+				return;
+			}
+			if (!selectedCategoryId) {
+				showErrorDialog(t("product.create.categoryRequired"));
+				return;
+			}
+			if (!warehouse) {
+				showErrorDialog(t("product.create.warehouseRequired"));
+				return;
+			}
+		}
+		const callback = type === "publish" ? onPublishDraft : onSaveDraft;
+		if (!callback) {
+			showErrorDialog("Aksi draft tidak tersedia untuk mode ini.");
+			return;
+		}
+		isSubmitting = true;
+		try {
+			const result = await callback(buildDraftPayload());
+			if (!result.ok) {
+				showErrorDialog(result.message || "Gagal memproses draft.");
+				return;
+			}
+			const successMessage =
+				type === "publish"
+					? "Draft berhasil dipublikasikan."
+					: "Draft berhasil disimpan.";
+			toastMessage = successMessage;
+			setTimeout(() => {
+				if (toastMessage === successMessage) {
+					toastMessage = null;
+				}
+			}, 2500);
+		} catch (err: unknown) {
+			const message =
+				err instanceof Error ? err.message : "Gagal memproses draft.";
+			showErrorDialog(message);
+		} finally {
+			isSubmitting = false;
+		}
+	}
+
 	async function handleSubmit() {
 		if (backendWarehouses.length === 0) {
 			isNoWarehouseDialogOpen = true;
@@ -1051,33 +1218,61 @@
 		</div>
 
 		<div class="flex items-center gap-2.5">
-			<Button.Root
-				variant="outline"
-				href="/product/manage"
-				class="h-9 px-4 text-xs font-medium cursor-pointer"
-			>
-				{t("common.cancel")}
-			</Button.Root>
-			<Button.Root
-				onclick={handleSubmit}
-				disabled={isSubmitting || isLoadingProduct || !!loadError}
-				class="h-9 gap-2 rounded-lg bg-primary px-4 text-xs font-semibold text-white shadow-xs hover:bg-primary/90 transition-all cursor-pointer"
-			>
-				<CheckIcon class="size-3.5" />
-				<span>
-					{isSubmitting
-						? t(
-								mode === "edit"
-									? "product.edit.updating"
-									: "product.create.saving",
-							)
-						: t(
-								mode === "edit"
-									? "product.edit.updateProduct"
-									: "product.create.saveProduct",
-							)}
-				</span>
-			</Button.Root>
+			{#if mode === "uploadFromMarketplace"}
+				<Button.Root
+					variant="outline"
+					href={backHref}
+					class="h-9 px-4 text-xs font-medium cursor-pointer"
+				>
+					Kembali
+				</Button.Root>
+				<Button.Root
+					type="button"
+					variant="outline"
+					onclick={() => handleDraftAction("save")}
+					disabled={isSubmitting}
+					class="h-9 px-4 text-xs font-semibold cursor-pointer"
+				>
+					Simpan Draft
+				</Button.Root>
+				<Button.Root
+					type="button"
+					onclick={() => handleDraftAction("publish")}
+					disabled={isSubmitting}
+					class="h-9 gap-2 rounded-lg bg-primary px-4 text-xs font-semibold text-white shadow-xs hover:bg-primary/90 transition-all cursor-pointer"
+				>
+					<CheckIcon class="size-3.5" />
+					<span>Simpan &amp; Publish</span>
+				</Button.Root>
+			{:else}
+				<Button.Root
+					variant="outline"
+					href="/product/manage"
+					class="h-9 px-4 text-xs font-medium cursor-pointer"
+				>
+					{t("common.cancel")}
+				</Button.Root>
+				<Button.Root
+					onclick={handleSubmit}
+					disabled={isSubmitting || isLoadingProduct || !!loadError}
+					class="h-9 gap-2 rounded-lg bg-primary px-4 text-xs font-semibold text-white shadow-xs hover:bg-primary/90 transition-all cursor-pointer"
+				>
+					<CheckIcon class="size-3.5" />
+					<span>
+						{isSubmitting
+							? t(
+									mode === "edit"
+										? "product.edit.updating"
+										: "product.create.saving",
+								)
+							: t(
+									mode === "edit"
+										? "product.edit.updateProduct"
+										: "product.create.saveProduct",
+								)}
+					</span>
+				</Button.Root>
+			{/if}
 		</div>
 	</div>
 
