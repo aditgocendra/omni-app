@@ -18,6 +18,7 @@
 		UpdateStoreSettingsBody,
 	} from "#lib/contracts/integration.ts";
 	import { t } from "$lib/i18n/index.js";
+	import { getMasterState } from "$lib/state/master.svelte.js";
 
 	// Icons
 	import StoreIcon from "@lucide/svelte/icons/store";
@@ -31,6 +32,8 @@
 	import GlobeIcon from "@lucide/svelte/icons/globe";
 
 	let { data }: PageProps = $props();
+
+	const master = getMasterState();
 
 	const PLATFORM_ORDER: MarketplacePlatform[] = [
 		"SHOPEE",
@@ -88,15 +91,23 @@
 	let disconnectTarget = $state<StoreItem | null>(null);
 	let isDisconnecting = $state(false);
 
-	// Daftar gudang diambil dari data toko yang sudah terhubung (belum ada helper gudang di step ini)
-	let warehouseOptions = $derived.by(() => {
-		const map = new Map<string, string>();
-		for (const s of stores) {
-			if (s.warehouseId && !map.has(s.warehouseId)) {
-				map.set(s.warehouseId, s.warehouseName || s.warehouseId);
-			}
+	// Daftar gudang aktif diambil dari MasterState global
+	const warehouseOptions = $derived.by(() => {
+		const options = master.activeWarehouses.map((warehouse) => ({
+			value: warehouse.id,
+			label: `${warehouse.name} (${warehouse.code})`,
+		}));
+		const currentId = warehouseId;
+		if (currentId && !options.some((option) => option.value === currentId)) {
+			const storeWarehouseName = stores.find(
+				(store) => store.warehouseId === currentId,
+			)?.warehouseName;
+			options.unshift({
+				value: currentId,
+				label: storeWarehouseName || currentId,
+			});
 		}
-		return [...map.entries()].map(([value, label]) => ({ value, label }));
+		return options;
 	});
 
 	function isRecord(value: unknown): value is Record<string, unknown> {
@@ -158,7 +169,9 @@
 			apiVersion = overview.apiVersion;
 			loadError = null;
 			const currentWarehouseId = untrack(() => warehouseId);
-			const firstWarehouseId = overview.stores[0]?.warehouseId;
+			const firstWarehouseId =
+				overview.stores[0]?.warehouseId ??
+				untrack(() => master.activeWarehouses[0]?.id);
 			if (!currentWarehouseId && firstWarehouseId) {
 				warehouseId = firstWarehouseId;
 			}
@@ -278,7 +291,7 @@
 		}
 		const selectedWarehouseId = warehouseId.trim();
 		if (!selectedWarehouseId) {
-			showToast("ID gudang wajib diisi sebelum menghubungkan Shopee.", true);
+			showToast("Gudang penjual wajib dipilih sebelum menghubungkan Shopee.", true);
 			return;
 		}
 
@@ -769,34 +782,31 @@
 				<Label class="text-xs font-semibold text-foreground mb-1 block">
 					Gudang Penjual
 				</Label>
-				{#if warehouseOptions.length > 1}
-					<Select.Root
-						type="single"
-						bind:value={warehouseId}
-						items={warehouseOptions}
-					>
-						<Select.Trigger class="h-9 w-full text-xs">
-							<Select.Value />
-						</Select.Trigger>
-						<Select.Content>
-							{#each warehouseOptions as option}
+				<Select.Root
+					type="single"
+					bind:value={warehouseId}
+					items={warehouseOptions}
+				>
+					<Select.Trigger class="h-9 w-full text-xs">
+						<Select.Value placeholder="Pilih gudang penjual" />
+					</Select.Trigger>
+					<Select.Content>
+						{#if warehouseOptions.length === 0}
+							<Select.Item value="__none__" label="Belum ada gudang aktif" disabled>
+								Belum ada gudang aktif
+							</Select.Item>
+						{:else}
+							{#each warehouseOptions as option (option.value)}
 								<Select.Item value={option.value} label={option.label}>
 									{option.label}
 								</Select.Item>
 							{/each}
-						</Select.Content>
-					</Select.Root>
-				{:else}
-					<Input
-						type="text"
-						bind:value={warehouseId}
-						placeholder="UUID gudang, contoh: 3f1c2a9e-7b40-4d2e-9a11-1d6f0c8b2e77"
-						class="text-xs h-9 font-mono"
-					/>
-					<p class="text-[10px] text-muted-foreground mt-1">
-						Daftar gudang belum tersedia di langkah ini; masukkan ID gudang (UUID) secara manual.
-					</p>
-				{/if}
+						{/if}
+					</Select.Content>
+				</Select.Root>
+				<p class="text-[10px] text-muted-foreground mt-1">
+					Dipilih dari data master gudang yang aktif.
+				</p>
 			</div>
 
 			{#if newStoreChannel !== "Shopee"}
